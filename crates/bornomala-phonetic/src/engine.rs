@@ -102,27 +102,87 @@ impl PhoneticEngine {
 
     /// Generate ranked candidates for the current or specified Roman input.
     pub fn get_candidates(&self, input: &str) -> Vec<String> {
+        self.get_candidates_with_options(input, true, true)
+    }
+
+    /// Generate ranked candidates with configurable Dari and suggestion behavior.
+    pub fn get_candidates_with_options(
+        &self,
+        input: &str,
+        auto_dari: bool,
+        enable_suggestions: bool,
+    ) -> Vec<String> {
         if input.is_empty() {
             return Vec::new();
         }
 
         let (begin_pad, core, end_pad) = separate_padding(input);
-        if core.is_empty() {
-            let direct = self.rules.transliterate(input);
+        let has_alnum_or_currency = core
+            .chars()
+            .any(|c| c.is_ascii_alphanumeric() || c == '$');
+        if core.is_empty() || !has_alnum_or_currency {
+            let direct = if auto_dari {
+                self.rules.transliterate(input)
+            } else {
+                transliterate_without_auto_dari(&self.rules, input)
+            };
             return vec![direct];
+        }
+
+        // Preserve explicit literal-dot escape suffix (e.g. "ami.`" -> dict("ami") + ".")
+        let (word_core, explicit_dot_suffix) =
+            if core.ends_with(".`") && core.len() > 2 {
+                (&core[..core.len() - 2], ".")
+            } else {
+                (core, "")
+            };
+
+        let transliterated_begin = transliterate_dot_padding(begin_pad, auto_dari);
+        let transliterated_end = format!(
+            "{}{}",
+            explicit_dot_suffix,
+            transliterate_dot_padding(end_pad, auto_dari)
+        );
+
+        let full_classic = if auto_dari {
+            self.rules.transliterate(input)
+        } else {
+            transliterate_without_auto_dari(&self.rules, input)
+        };
+
+        if !enable_suggestions {
+            return vec![full_classic];
+        }
+
+        let core_has_alpha = word_core.chars().any(|c| c.is_ascii_alphabetic());
+        let classic_bn = self.rules.transliterate(word_core);
+
+        // Pure numeric / currency input (e.g. "1", "2", "1971", "$500"):
+        // Bangla digits MUST stay candidate [0] ahead of any dictionary words like "এক"/"দুই".
+        if !core_has_alpha {
+            let mut candidate_list = vec![classic_bn];
+            for dw in self.dictionary.suggest(word_core) {
+                if !candidate_list.contains(&dw) {
+                    candidate_list.push(dw);
+                }
+            }
+            return candidate_list
+                .into_iter()
+                .map(|c| format!("{}{}{}", transliterated_begin, c, transliterated_end))
+                .collect();
         }
 
         let mut candidate_list: Vec<String> = Vec::with_capacity(16);
 
         // 1. User Abbreviations (Beyond Avro, if enabled)
         if self.config.enable_abbreviations {
-            if let Some(abbr) = self.config.abbreviations.get(&core.to_ascii_lowercase()) {
+            if let Some(abbr) = self.config.abbreviations.get(&word_core.to_ascii_lowercase()) {
                 candidate_list.push(abbr.clone());
             }
         }
 
         // 2. Autocorrect Dictionary (Avro 5.6.0 autodict.dct)
-        if let Some(ac) = self.autocorrect.lookup(core) {
+        if let Some(ac) = self.autocorrect.lookup(word_core) {
             let bn = if ac.is_exact_literal {
                 ac.replacement
             } else {
@@ -133,14 +193,11 @@ impl PhoneticEngine {
             }
         }
 
-        // 3. Classic Avro Phonetic rule output
-        let classic_bn = self.rules.transliterate(core);
-
         // 4. Dictionary Suggestions (FST 159k database)
-        let mut dict_words = self.dictionary.suggest(core);
+        let mut dict_words = self.dictionary.suggest(word_core);
 
         // 5. Suffix-expanded words
-        let suffix_splits = self.suffix_table.split_suffixes(core);
+        let suffix_splits = self.suffix_table.split_suffixes(word_core);
         for (stem, _, bn_suf) in suffix_splits {
             let stem_words = self.dictionary.suggest(stem);
             for sw in stem_words {
@@ -154,7 +211,7 @@ impl PhoneticEngine {
         // Sort dictionary suggestions:
         // Balance edit distance with conjunct affinity (e.g. 'rm' -> 'র্ম' for words like 'কর্ম')
         // and common Bengali vocabulary frequency.
-        let core_has_r_consonant = has_reph_ambiguity(core);
+        let core_has_r_consonant = has_reph_ambiguity(word_core);
 
         dict_words.sort_by(|a, b| {
             let mut score_a = (levenshtein_distance(&classic_bn, a) as i32) * 10;
@@ -192,7 +249,7 @@ impl PhoneticEngine {
         }
 
         // 6. User Selection Frequency Reranking (Local Memory)
-        self.memory.rerank(core, &mut candidate_list);
+        self.memory.rerank(word_core, &mut candidate_list);
 
         // 7. Context-Aware Reranking (Beyond Avro, if enabled)
         if self.config.enable_context_ranking && !self.last_committed_word.is_empty() {
@@ -200,10 +257,10 @@ impl PhoneticEngine {
                 .rerank(&self.last_committed_word, &mut candidate_list);
         }
 
-        // Apply padding back to all candidates
+        // Apply padding and dot-punctuation back to all candidates
         candidate_list
             .into_iter()
-            .map(|c| format!("{}{}{}", begin_pad, c, end_pad))
+            .map(|c| format!("{}{}{}", transliterated_begin, c, transliterated_end))
             .collect()
     }
 
@@ -215,6 +272,50 @@ impl PhoneticEngine {
         let candidates = self.get_candidates(&self.input_buffer);
         candidates.into_iter().next().unwrap_or_default()
     }
+}
+
+fn transliterate_dot_padding(pad: &str, auto_dari: bool) -> String {
+    if !auto_dari || !pad.contains('.') {
+        return pad.to_string();
+    }
+    let chars: Vec<char> = pad.chars().collect();
+    let mut out = String::with_capacity(pad.len() * 3);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '.' {
+            if i + 2 < chars.len() && chars[i + 1] == '.' && chars[i + 2] == '.' {
+                out.push_str("...");
+                i += 3;
+            } else if i + 1 < chars.len() && chars[i + 1] == '.' {
+                out.push_str("।।");
+                i += 2;
+            } else {
+                out.push('।');
+                i += 1;
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn transliterate_without_auto_dari(rules: &AvroRules, input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 3);
+    for seg in input.split('.') {
+        if !seg.is_empty() {
+            out.push_str(&rules.transliterate(seg));
+        }
+        out.push('.');
+    }
+    if !input.ends_with('.') && out.ends_with('.') {
+        out.pop();
+    } else if input.ends_with('.') {
+        // split() emits one trailing empty segment for the final '.', producing one extra '.'
+        out.pop();
+    }
+    out
 }
 
 /// Separate leading and trailing non-alphanumeric punctuation padding.
@@ -242,7 +343,7 @@ pub fn separate_padding(word: &str) -> (&str, &str, &str) {
 }
 
 fn is_core_phonetic_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '`' || c == '$' || c == '.'
+    c.is_ascii_alphanumeric() || c == '`' || c == '$'
 }
 
 fn has_reph_ambiguity(word: &str) -> bool {

@@ -118,6 +118,28 @@ impl BornomalaEngine {
         self.buffer_history.clear();
     }
 
+    /// Commit or discard transient composition silently when interrupted by an external
+    /// shortcut, focus change, or mouse click outside the composition popup.
+    pub fn interrupt_composition(&mut self) {
+        self.phonetic_engine.commit_active_silently();
+        self.unicode_engine.reset_state();
+        self.ansi_engine.reset_state();
+        self.buffer_history.clear();
+    }
+
+    /// Apply persistent configuration options and custom expansion rules.
+    pub fn apply_config(&mut self, cfg: &AppConfig) {
+        self.phonetic_engine
+            .set_options(cfg.auto_dari, cfg.enable_suggestions);
+        self.expander = TextExpander::default();
+        for rule in &cfg.custom_rules {
+            if rule.enabled {
+                self.expander
+                    .insert_snippet(rule.trigger.clone(), rule.replacement.clone());
+            }
+        }
+    }
+
     /// Set backspace handling mode (Atomic vs Component).
     pub fn set_backspace_mode(&mut self, mode: BackspaceMode) {
         self.unicode_engine.set_backspace_mode(mode);
@@ -231,6 +253,9 @@ impl BornomalaEngine {
             return action;
         }
 
+        let prev_roman_len = self.phonetic_engine.roman_buffer().chars().count();
+        let prev_preview_count = self.phonetic_engine.last_preview_char_count();
+
         // 2. Delegate to the active scheme
         let action = match self.scheme {
             InputScheme::ClassicUnicode => self.unicode_engine.process_key(event),
@@ -239,7 +264,36 @@ impl BornomalaEngine {
             InputScheme::PassThrough => EngineAction::pass_through(),
         };
 
-        // 3. Track buffer for text expander triggers
+        if !event.is_down {
+            return action;
+        }
+
+        if event.ctrl || event.alt || self.scheme == InputScheme::PassThrough {
+            self.buffer_history.clear();
+            return action;
+        }
+
+        if event.key_code == 0x08 {
+            self.buffer_history.pop();
+            return action;
+        }
+
+        // Navigation, Escape, Enter, Tab, or non-character control keys clear pending expansion
+        if event.key_code == 0x1B
+            || event.key_code == 0x0D
+            || event.key_code == 0x09
+            || event.ch.map_or(true, |c| c.is_control())
+        {
+            if !matches!(
+                event.key_code,
+                0x10..=0x14 | 0x5B..=0x5D | 0x90..=0x91 | 0xA0..=0xA5
+            ) {
+                self.buffer_history.clear();
+            }
+            return action;
+        }
+
+        // 3. Track printable characters for text expander triggers
         if let Some(ch) = event.ch {
             self.buffer_history.push(ch);
             let char_count = self.buffer_history.chars().count();
@@ -252,10 +306,19 @@ impl BornomalaEngine {
 
             if let Some((trigger, replacement)) = self.expander.check_buffer(&self.buffer_history) {
                 let trigger_len = trigger.chars().count();
+                let replace_count = if self.scheme == InputScheme::Phonetic
+                    && (prev_roman_len > 0 || prev_preview_count > 0)
+                {
+                    let outside_chars = trigger_len.saturating_sub(1 + prev_roman_len);
+                    outside_chars + prev_preview_count
+                } else {
+                    trigger_len
+                };
+                self.phonetic_engine.reset_state();
                 self.buffer_history.clear();
                 return EngineAction {
                     edits: vec![TextEdit::ReplaceLast {
-                        count: trigger_len,
+                        count: replace_count,
                         text: replacement.clone(),
                     }],
                     composition: None,

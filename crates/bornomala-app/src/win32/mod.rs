@@ -23,6 +23,22 @@ use tray::SystemTray;
 static mut MAIN_HWND: HWND = 0;
 static mut SYSTEM_TRAY: Option<SystemTray> = None;
 
+unsafe fn enable_dpi_awareness() {
+    let user32_name = to_wide("user32.dll");
+    let h_user32 = LoadLibraryW(user32_name.as_ptr());
+    if h_user32 != 0 {
+        let proc = GetProcAddress(h_user32, b"SetProcessDpiAwarenessContext\0".as_ptr());
+        if !proc.is_null() {
+            let set_ctx: unsafe extern "system" fn(isize) -> BOOL = std::mem::transmute(proc);
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4), fallback to PER_MONITOR_AWARE (-3)
+            if set_ctx(-4) != 0 || set_ctx(-3) != 0 {
+                return;
+            }
+        }
+    }
+    SetProcessDPIAware();
+}
+
 pub fn get_main_hwnd() -> HWND {
     unsafe { MAIN_HWND }
 }
@@ -47,6 +63,7 @@ pub fn minimize_toolbar_to_tray() {
 
 pub fn run_app(converter_only: bool, _startup_mode: bool) {
     unsafe {
+        enable_dpi_awareness();
         let hinst = GetModuleHandleW(std::ptr::null());
 
         // --------------------------------------------------------------------
@@ -236,6 +253,11 @@ unsafe extern "system" fn main_event_wnd_proc(
 
         WM_BORNOMALA_TRIGGER_UPDATE_CHECK => {
             updater::trigger_manual_update_check(env!("CARGO_PKG_VERSION"));
+            0
+        }
+
+        WM_BORNOMALA_CANCEL_COMPOSITION => {
+            KeyboardHook::cancel_active_composition();
             0
         }
 

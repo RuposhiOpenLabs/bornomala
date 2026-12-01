@@ -182,6 +182,7 @@ impl FloatingToolbar {
             InputScheme::PassThrough => 3,
         };
         CURRENT_SCHEME.store(code, Ordering::SeqCst);
+        super::hook::KeyboardHook::cancel_active_composition();
         unsafe {
             if TOOLBAR_HWND != 0 {
                 InvalidateRect(TOOLBAR_HWND, std::ptr::null(), TRUE);

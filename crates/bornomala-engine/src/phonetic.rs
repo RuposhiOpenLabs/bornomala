@@ -9,6 +9,9 @@ pub struct PhoneticEngine {
     core: CorePhoneticEngine,
     last_preview_char_count: usize,
     selected_candidate_idx: usize,
+    navigated_candidates: bool,
+    auto_dari: bool,
+    enable_suggestions: bool,
     current_suggestions: Vec<String>,
 }
 
@@ -24,6 +27,7 @@ impl std::fmt::Debug for PhoneticEngine {
             .field("buffer", &self.core.input_buffer())
             .field("last_preview_char_count", &self.last_preview_char_count)
             .field("selected_candidate_idx", &self.selected_candidate_idx)
+            .field("navigated_candidates", &self.navigated_candidates)
             .finish()
     }
 }
@@ -34,6 +38,9 @@ impl PhoneticEngine {
             core: CorePhoneticEngine::new(),
             last_preview_char_count: 0,
             selected_candidate_idx: 0,
+            navigated_candidates: false,
+            auto_dari: true,
+            enable_suggestions: true,
             current_suggestions: Vec::new(),
         }
     }
@@ -43,15 +50,45 @@ impl PhoneticEngine {
             core: CorePhoneticEngine::new_in_memory(),
             last_preview_char_count: 0,
             selected_candidate_idx: 0,
+            navigated_candidates: false,
+            auto_dari: true,
+            enable_suggestions: true,
             current_suggestions: Vec::new(),
         }
+    }
+
+    pub fn set_options(&mut self, auto_dari: bool, enable_suggestions: bool) {
+        self.auto_dari = auto_dari;
+        self.enable_suggestions = enable_suggestions;
+    }
+
+    pub fn suggestions_enabled(&self) -> bool {
+        self.enable_suggestions
     }
 
     pub fn reset_state(&mut self) {
         self.core.clear_buffer();
         self.last_preview_char_count = 0;
         self.selected_candidate_idx = 0;
+        self.navigated_candidates = false;
         self.current_suggestions.clear();
+    }
+
+    /// Commit any active inline preview without modifying the target editor buffer.
+    /// Used when an external shortcut, focus switch, navigation key, or mouse click
+    /// interrupts an unfinished phonetic word.
+    pub fn commit_active_silently(&mut self) {
+        if !self.core.input_buffer().is_empty() && !self.current_suggestions.is_empty() {
+            if self.navigated_candidates {
+                let roman = self.core.input_buffer().to_string();
+                let chosen = self.current_suggestions[self.selected_candidate_idx].clone();
+                self.core.record_selection(&roman, &chosen);
+            } else {
+                self.core
+                    .set_last_committed_word(self.current_suggestions[0].clone());
+            }
+        }
+        self.reset_state();
     }
 
     pub fn roman_buffer(&self) -> &str {
@@ -80,15 +117,11 @@ impl PhoneticEngine {
 
     /// Select candidate at specific index (0-based) and commit it.
     pub fn select_candidate_and_commit(&mut self, idx: usize) -> Option<EngineAction> {
-        if self.current_suggestions.is_empty() {
+        if self.current_suggestions.is_empty() || idx >= self.current_suggestions.len() {
             return None;
         }
 
-        let chosen = if idx < self.current_suggestions.len() {
-            self.current_suggestions[idx].clone()
-        } else {
-            self.current_suggestions[0].clone()
-        };
+        let chosen = self.current_suggestions[idx].clone();
 
         let roman = self.core.input_buffer().to_string();
         self.core.record_selection(&roman, &chosen);
@@ -109,14 +142,48 @@ impl PhoneticEngine {
         })
     }
 
+    fn is_non_typing_pass_through_vk(vk: u32) -> bool {
+        matches!(
+            vk,
+            0x10..=0x14 // Shift, Ctrl, Alt, Pause, CapsLock
+                | 0x2C // PrintScreen
+                | 0x5B..=0x5D // LWin, RWin, Apps
+                | 0x70..=0x87 // F1..F24
+                | 0x90..=0x91 // NumLock, ScrollLock
+                | 0xA0..=0xB7 // L/R Shift/Ctrl/Alt + browser/media keys
+        )
+    }
+
+    fn is_navigation_or_edit_break_vk(vk: u32) -> bool {
+        matches!(
+            vk,
+            0x21..=0x25 // PgUp, PgDn, End, Home, Left
+                | 0x27 // Right
+                | 0x2D..=0x2E // Insert, Delete
+        )
+    }
+
     /// Process incoming key event for Phonetic typing.
     pub fn process_key(&mut self, event: &KeyEvent) -> EngineAction {
         if !event.is_down {
             return EngineAction::pass_through();
         }
 
-        // Pass through Ctrl or Alt combinations (shortcuts are handled by parent)
+        // Pure modifier/lock/function/media keys (always have ch == None) should never commit or be swallowed
+        if event.ch.is_none() && Self::is_non_typing_pass_through_vk(event.key_code) {
+            return EngineAction::pass_through();
+        }
+
+        // Ctrl or Alt chords (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Alt+...):
+        // finalize active inline word silently and pass the shortcut to the host app.
         if event.ctrl || event.alt {
+            self.commit_active_silently();
+            return EngineAction::pass_through();
+        }
+
+        // Cursor navigation or Delete/Insert (always have ch == None) exits the current word cleanly and passes through
+        if event.ch.is_none() && Self::is_navigation_or_edit_break_vk(event.key_code) {
+            self.commit_active_silently();
             return EngineAction::pass_through();
         }
 
@@ -146,6 +213,7 @@ impl PhoneticEngine {
         {
             self.selected_candidate_idx =
                 (self.selected_candidate_idx + 1) % self.current_suggestions.len();
+            self.navigated_candidates = true;
             let new_preview = self.current_suggestions[self.selected_candidate_idx].clone();
             let edit = TextEdit::ReplaceLast {
                 count: self.last_preview_char_count,
@@ -168,6 +236,7 @@ impl PhoneticEngine {
             } else {
                 self.selected_candidate_idx -= 1;
             }
+            self.navigated_candidates = true;
             let new_preview = self.current_suggestions[self.selected_candidate_idx].clone();
             let edit = TextEdit::ReplaceLast {
                 count: self.last_preview_char_count,
@@ -183,17 +252,7 @@ impl PhoneticEngine {
             };
         }
 
-        // 4. Number keys 1-9: Select candidate directly when candidate list is visible
-        if let Some(c) = event.ch {
-            if ('1'..='9').contains(&c) && !self.current_suggestions.is_empty() {
-                let idx = (c as usize) - ('1' as usize);
-                if idx < self.current_suggestions.len() {
-                    return self.select_candidate_and_commit(idx).unwrap();
-                }
-            }
-        }
-
-        // 5. Backspace: Edit active composition
+        // 4. Backspace: Edit active composition
         if event.key_code == 0x08 {
             if !self.core.input_buffer().is_empty() {
                 self.core.pop_char();
@@ -221,6 +280,7 @@ impl PhoneticEngine {
                 };
                 self.last_preview_char_count = top_preview.chars().count();
                 self.selected_candidate_idx = 0;
+                self.navigated_candidates = false;
 
                 return EngineAction {
                     edits: vec![edit],
@@ -230,11 +290,11 @@ impl PhoneticEngine {
                     consumed: true,
                 };
             } else {
-                return EngineAction::delete_back(1);
+                return EngineAction::pass_through();
             }
         }
 
-        // 6. Space or Enter: Commit current composition + trailing space/newline
+        // 5. Space or Enter: Commit current composition (+ trailing space, or newline if not navigating candidates)
         if event.key_code == 0x20 || event.key_code == 0x0D {
             if !self.core.input_buffer().is_empty() {
                 let chosen = if !self.current_suggestions.is_empty() {
@@ -246,7 +306,13 @@ impl PhoneticEngine {
                 let roman = self.core.input_buffer().to_string();
                 self.core.record_selection(&roman, &chosen);
 
-                let trailing = if event.key_code == 0x20 { " " } else { "\n" };
+                let trailing = if event.key_code == 0x20 {
+                    " "
+                } else if self.navigated_candidates {
+                    ""
+                } else {
+                    "\n"
+                };
 
                 let edit = TextEdit::ReplaceLast {
                     count: self.last_preview_char_count,
@@ -267,9 +333,13 @@ impl PhoneticEngine {
             }
         }
 
-        // 7. Alphanumeric / backtick / dollar / period: Active Roman buffer expansion
+        // 6. Alphanumeric / backtick / dollar / period: Active Roman buffer expansion
         if let Some(c) = event.ch {
-            if c.is_ascii_alphanumeric() || c == '`' || c == '$' || c == '.' {
+            if c.is_ascii_alphanumeric()
+                || c == '`'
+                || c == '$'
+                || (c == '.' && (self.auto_dari || !self.core.input_buffer().is_empty()))
+            {
                 self.core.push_char(c);
                 self.update_suggestions();
 
@@ -280,6 +350,7 @@ impl PhoneticEngine {
                 };
                 self.last_preview_char_count = top_preview.chars().count();
                 self.selected_candidate_idx = 0;
+                self.navigated_candidates = false;
 
                 return EngineAction {
                     edits: vec![edit],
@@ -291,44 +362,51 @@ impl PhoneticEngine {
             }
         }
 
-        // 8. Other punctuation / symbols: Commit current word and pass through punctuation
+        // 7. Other printable punctuation / symbols: Commit current word and pass/insert punctuation.
+        // Non-character keys (event.ch == None) commit silently and pass through.
         if !self.core.input_buffer().is_empty() {
-            let chosen = if !self.current_suggestions.is_empty() {
-                self.current_suggestions[self.selected_candidate_idx].clone()
-            } else {
-                self.core.transliterate_classic(self.core.input_buffer())
-            };
-
-            let roman = self.core.input_buffer().to_string();
-            self.core.record_selection(&roman, &chosen);
-
-            let mut punct_str = String::new();
             if let Some(c) = event.ch {
-                // If it's standard Bengali punctuation like '.', Avro transliterates it to '।'
-                let transliterated_punct = self.core.transliterate_classic(&c.to_string());
-                punct_str.push_str(&transliterated_punct);
+                if !c.is_control() {
+                    let chosen = if !self.current_suggestions.is_empty() {
+                        self.current_suggestions[self.selected_candidate_idx].clone()
+                    } else {
+                        self.core.transliterate_classic(self.core.input_buffer())
+                    };
+
+                    let roman = self.core.input_buffer().to_string();
+                    self.core.record_selection(&roman, &chosen);
+
+                    let punct_str = if c == '.' && !self.auto_dari {
+                        ".".to_string()
+                    } else {
+                        self.core.transliterate_classic(&c.to_string())
+                    };
+
+                    let edit = TextEdit::ReplaceLast {
+                        count: self.last_preview_char_count,
+                        text: format!("{}{}", chosen, punct_str),
+                    };
+
+                    self.reset_state();
+
+                    return EngineAction {
+                        edits: vec![edit],
+                        composition: None,
+                        suggestions: Vec::new(),
+                        status_message: None,
+                        consumed: true,
+                    };
+                }
             }
 
-            let edit = TextEdit::ReplaceLast {
-                count: self.last_preview_char_count,
-                text: format!("{}{}", chosen, punct_str),
-            };
-
-            self.reset_state();
-
-            return EngineAction {
-                edits: vec![edit],
-                composition: None,
-                suggestions: Vec::new(),
-                status_message: None,
-                consumed: true,
-            };
+            self.commit_active_silently();
+            return EngineAction::pass_through();
         }
 
         // Default pass-through if buffer is empty
         if let Some(c) = event.ch {
-            // Check if punctuation like '.' should produce '।' even with empty buffer
-            if c == '.' || c == '$' {
+            // Check if punctuation like '.' or '$' should convert even with empty buffer
+            if (c == '.' && self.auto_dari) || c == '$' {
                 let converted = self.core.transliterate_classic(&c.to_string());
                 if converted != c.to_string() {
                     return EngineAction::insert(converted);
@@ -345,7 +423,9 @@ impl PhoneticEngine {
             self.current_suggestions.clear();
             return;
         }
-        self.current_suggestions = self.core.get_candidates(buf);
+        self.current_suggestions =
+            self.core
+                .get_candidates_with_options(buf, self.auto_dari, self.enable_suggestions);
         if self.current_suggestions.is_empty() {
             self.current_suggestions
                 .push(self.core.transliterate_classic(buf));
@@ -458,5 +538,77 @@ mod tests {
         let esc = engine.process_key(&KeyEvent::new_down(27, None, false, false, false));
         assert_eq!(esc.edits, vec![TextEdit::DeleteBack(2)]);
         assert_eq!(engine.roman_buffer(), "");
+    }
+
+    #[test]
+    fn test_phonetic_shortcuts_and_modifiers_while_composing() {
+        let mut engine = PhoneticEngine::new_in_memory();
+
+        // Type "ami" -> live preview "আমি", suggestion box active
+        engine.process_key(&KeyEvent::new_down(0x41, Some('a'), false, false, false));
+        engine.process_key(&KeyEvent::new_down(0x4D, Some('m'), false, false, false));
+        engine.process_key(&KeyEvent::new_down(0x49, Some('i'), false, false, false));
+        assert_eq!(engine.roman_buffer(), "ami");
+        assert!(!engine.current_candidates().is_empty());
+
+        // Pressing LShift (0xA0) mid-word must NOT reset buffer or swallow Shift
+        let lshift = engine.process_key(&KeyEvent::new_down(0xA0, None, true, false, false));
+        assert!(!lshift.consumed);
+        assert_eq!(lshift.edits, vec![TextEdit::PassThrough]);
+        assert_eq!(engine.roman_buffer(), "ami");
+
+        // Pressing LCtrl (0xA2) must NOT reset/swallow Ctrl
+        let lctrl = engine.process_key(&KeyEvent::new_down(0xA2, None, false, true, false));
+        assert!(!lctrl.consumed);
+        assert_eq!(lctrl.edits, vec![TextEdit::PassThrough]);
+
+        // Pressing Ctrl+A (Select All) clears active composition cleanly and passes through
+        let ctrl_a = engine.process_key(&KeyEvent::new_down(0x41, Some('a'), false, true, false));
+        assert!(!ctrl_a.consumed);
+        assert_eq!(ctrl_a.edits, vec![TextEdit::PassThrough]);
+        assert_eq!(engine.roman_buffer(), "");
+        assert_eq!(engine.last_preview_char_count(), 0);
+        assert!(engine.current_candidates().is_empty());
+    }
+
+    #[test]
+    fn test_phonetic_navigation_and_enter_candidate_commit() {
+        let mut engine = PhoneticEngine::new_in_memory();
+
+        // Type "ami", then press Left Arrow (0x25) -> commits silently & passes through
+        for ch in "ami".chars() {
+            engine.process_key(&KeyEvent::new_down(
+                ch as u32,
+                Some(ch),
+                false,
+                false,
+                false,
+            ));
+        }
+        let left = engine.process_key(&KeyEvent::new_down(0x25, None, false, false, false));
+        assert!(!left.consumed);
+        assert_eq!(left.edits, vec![TextEdit::PassThrough]);
+        assert_eq!(engine.roman_buffer(), "");
+
+        // Type "ami", navigate candidate with Down Arrow (0x28), then press Enter (0x0D):
+        // commits candidate without inserting extra newline
+        for ch in "ami".chars() {
+            engine.process_key(&KeyEvent::new_down(
+                ch as u32,
+                Some(ch),
+                false,
+                false,
+                false,
+            ));
+        }
+        let down = engine.process_key(&KeyEvent::new_down(0x28, None, false, false, false));
+        assert!(down.consumed);
+        let enter_picked = engine.process_key(&KeyEvent::new_down(0x0D, Some('\n'), false, false, false));
+        assert!(enter_picked.consumed);
+        if let Some(TextEdit::ReplaceLast { text, .. }) = enter_picked.edits.first() {
+            assert!(!text.ends_with('\n'));
+        } else {
+            panic!("Expected ReplaceLast edit");
+        }
     }
 }

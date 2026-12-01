@@ -94,6 +94,8 @@ pub const WM_SETTEXT: u32 = 0x000C;
 pub const WM_GETTEXT: u32 = 0x000D;
 pub const WM_GETTEXTLENGTH: u32 = 0x000E;
 pub const WM_NCHITTEST: u32 = 0x0084;
+pub const WM_MOUSEACTIVATE: u32 = 0x0021;
+pub const MA_NOACTIVATE: isize = 3;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
@@ -122,6 +124,7 @@ pub const WM_BORNOMALA_OPEN_SETTINGS: u32 = WM_USER + 203;
 pub const WM_BORNOMALA_OPEN_ABOUT: u32 = WM_USER + 204;
 pub const WM_BORNOMALA_UPDATE_AVAILABLE: u32 = WM_USER + 301;
 pub const WM_BORNOMALA_TRIGGER_UPDATE_CHECK: u32 = WM_USER + 302;
+pub const WM_BORNOMALA_CANCEL_COMPOSITION: u32 = WM_USER + 303;
 
 pub const PS_SOLID: i32 = 0;
 pub const PS_NULL: i32 = 5;
@@ -151,7 +154,9 @@ pub const DT_RIGHT: u32 = 0x00000002;
 pub const DT_VCENTER: u32 = 0x00000004;
 pub const DT_WORDBREAK: u32 = 0x00000010;
 pub const DT_SINGLELINE: u32 = 0x00000020;
+pub const DT_CALCRECT: u32 = 0x00000400;
 pub const DT_NOPREFIX: u32 = 0x00000800;
+pub const DT_END_ELLIPSIS: u32 = 0x00008000;
 
 pub const FW_NORMAL: i32 = 400;
 pub const FW_BOLD: i32 = 700;
@@ -160,11 +165,15 @@ pub const CLEARTYPE_QUALITY: u32 = 5;
 
 // Hook & Hotkey
 pub const WH_KEYBOARD_LL: i32 = 13;
+pub const WH_MOUSE_LL: i32 = 14;
 pub const MOD_ALT: u32 = 0x0001;
 pub const MOD_CONTROL: u32 = 0x0002;
 pub const MOD_SHIFT: u32 = 0x0004;
 pub const MOD_WIN: u32 = 0x0008;
 pub const MOD_NOREPEAT: u32 = 0x4000;
+
+pub const LLKHF_INJECTED: u32 = 0x00000010;
+pub const LLKHF_UP: u32 = 0x00000080;
 
 pub const VK_BACK: u32 = 0x08;
 pub const VK_TAB: u32 = 0x09;
@@ -172,9 +181,21 @@ pub const VK_RETURN: u32 = 0x0D;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_CONTROL: u32 = 0x11;
 pub const VK_MENU: u32 = 0x12; // Alt
+pub const VK_CAPITAL: u32 = 0x14;
 pub const VK_ESCAPE: u32 = 0x1B;
 pub const VK_SPACE: u32 = 0x20;
+pub const VK_LWIN: u32 = 0x5B;
+pub const VK_RWIN: u32 = 0x5C;
+pub const VK_APPS: u32 = 0x5D;
 pub const VK_F12: u32 = 0x7B;
+pub const VK_NUMLOCK: u32 = 0x90;
+pub const VK_SCROLL: u32 = 0x91;
+pub const VK_LSHIFT: u32 = 0xA0;
+pub const VK_RSHIFT: u32 = 0xA1;
+pub const VK_LCONTROL: u32 = 0xA2;
+pub const VK_RCONTROL: u32 = 0xA3;
+pub const VK_LMENU: u32 = 0xA4;
+pub const VK_RMENU: u32 = 0xA5;
 
 // SendInput structures
 pub const INPUT_KEYBOARD: u32 = 1;
@@ -272,6 +293,15 @@ pub struct WNDCLASSEXW {
 pub struct KBDLLHOOKSTRUCT {
     pub vkCode: u32,
     pub scanCode: u32,
+    pub flags: u32,
+    pub time: u32,
+    pub dwExtraInfo: usize,
+}
+
+#[repr(C)]
+pub struct MSLLHOOKSTRUCT {
+    pub pt: POINT,
+    pub mouseData: u32,
     pub flags: u32,
     pub time: u32,
     pub dwExtraInfo: usize,
@@ -482,6 +512,8 @@ extern "system" {
     pub fn KillTimer(hWnd: HWND, uIDEvent: usize) -> BOOL;
     pub fn BeginPaint(hWnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
     pub fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) -> BOOL;
+    pub fn GetDC(hWnd: HWND) -> HDC;
+    pub fn ReleaseDC(hWnd: HWND, hDC: HDC) -> i32;
     pub fn InvalidateRect(hWnd: HWND, lpRect: *const RECT, bErase: BOOL) -> BOOL;
     pub fn GetSystemMetrics(nIndex: i32) -> i32;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
@@ -508,6 +540,13 @@ extern "system" {
     pub fn UnhookWindowsHookEx(hhk: HHOOK) -> BOOL;
     pub fn CallNextHookEx(hhk: HHOOK, nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     pub fn SendInput(cInputs: u32, pInputs: *const INPUT, cbSize: i32) -> u32;
+    pub fn GetAsyncKeyState(vKey: i32) -> i16;
+    pub fn GetKeyState(nVirtKey: i32) -> i16;
+    pub fn WindowFromPoint(Point: POINT) -> HWND;
+    pub fn PtInRect(lprc: *const RECT, pt: POINT) -> BOOL;
+    pub fn SetProcessDPIAware() -> BOOL;
+    pub fn LoadLibraryW(lpLibFileName: *const u16) -> HINSTANCE;
+    pub fn GetProcAddress(hModule: HINSTANCE, lpProcName: *const u8) -> *mut c_void;
 
     // GDI
     pub fn GetStockObject(i: i32) -> usize;

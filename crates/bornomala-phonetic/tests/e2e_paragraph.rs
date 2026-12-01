@@ -149,3 +149,82 @@ fn test_e2e_escape_cancellation() {
     assert!(act.consumed);
     assert_eq!(engine.phonetic_engine().roman_buffer(), "");
 }
+
+#[test]
+fn test_e2e_numbers_punctuation_and_shortcuts() {
+    let mut engine = BornomalaEngine::new(InputScheme::Phonetic);
+
+    let type_str = |eng: &mut BornomalaEngine, buf: &mut String, s: &str| {
+        for ch in s.chars() {
+            let vk = match ch {
+                ' ' => 0x20,
+                '.' => 0xBE,
+                ';' => 0xBA,
+                _ => ch.to_ascii_uppercase() as u32,
+            };
+            let ev = KeyEvent::new_down(vk, Some(ch), ch.is_uppercase(), false, false);
+            let act = eng.process_key(&ev);
+            if !act.consumed && act.edits == vec![TextEdit::PassThrough] {
+                buf.push(ch);
+            } else {
+                for edit in act.edits {
+                    match edit {
+                        TextEdit::Insert(t) => buf.push_str(&t),
+                        TextEdit::ReplaceLast { count, text } => {
+                            for _ in 0..count {
+                                buf.pop();
+                            }
+                            buf.push_str(&text);
+                        }
+                        TextEdit::DeleteBack(count) => {
+                            for _ in 0..count {
+                                buf.pop();
+                            }
+                        }
+                        TextEdit::PassThrough => {}
+                    }
+                }
+            }
+        }
+    };
+
+    // 1. Multi-digit numbers must NOT select candidates
+    let mut doc = String::new();
+    type_str(&mut engine, &mut doc, "1 11 21 1971 2026 ");
+    assert_eq!(doc, "১ ১১ ২১ ১৯৭১ ২০২৬ ");
+
+    // 2. Trailing Dari (.) and literal dot (.) preservation on dictionary words
+    doc.clear();
+    type_str(&mut engine, &mut doc, "ami. ami.. ami... ");
+    assert_eq!(doc, "আমি। আমি।। আমি... ");
+
+    // 3. Custom TextExpander inside active phonetic composition ("bng" -> "বন" (2 chars) -> "বাংলাদেশ")
+    let mut cfg = bornomala_engine::AppConfig::default();
+    engine.apply_config(&cfg);
+    doc.clear();
+    type_str(&mut engine, &mut doc, "bng");
+    assert_eq!(doc, "বাংলাদেশ");
+    assert_eq!(engine.phonetic_engine().roman_buffer(), "");
+
+    // 4. Built-in snippet ";sub" starting with pass-through ';'
+    doc.clear();
+    type_str(&mut engine, &mut doc, ";sub");
+    assert_eq!(doc, "বিষয়: ");
+
+    // 5. Shortcut chord Ctrl+A while suggestion box is open preserves text & clears buffer
+    doc.clear();
+    type_str(&mut engine, &mut doc, "ami");
+    assert_eq!(doc, "আমি");
+    assert_eq!(engine.phonetic_engine().roman_buffer(), "ami");
+    let ctrl_a = engine.process_key(&KeyEvent::new_down(0x41, Some('a'), false, true, false));
+    assert!(!ctrl_a.consumed);
+    assert_eq!(engine.phonetic_engine().roman_buffer(), "");
+    assert_eq!(doc, "আমি");
+
+    // 6. Auto-dari toggle off preserves literal period
+    cfg.auto_dari = false;
+    engine.apply_config(&cfg);
+    doc.clear();
+    type_str(&mut engine, &mut doc, "ami. ");
+    assert_eq!(doc, "আমি. ");
+}

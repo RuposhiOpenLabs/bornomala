@@ -64,11 +64,49 @@ fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
 }
 
 static mut HOOK_HANDLE: HHOOK = 0;
+static mut MOUSE_HOOK_HANDLE: HHOOK = 0;
+static mut MAIN_MSG_HWND: HWND = 0;
+static mut LAST_TARGET_HWND: HWND = 0;
 static mut GLOBAL_ENGINE: Option<Mutex<BornomalaEngine>> = None;
 
-#[link(name = "user32")]
-extern "system" {
-    fn GetKeyState(nVirtKey: i32) -> i16;
+fn is_vk_down_async(vk: u32) -> bool {
+    unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
+fn is_modifier_or_lock_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        VK_SHIFT
+            | VK_LSHIFT
+            | VK_RSHIFT
+            | VK_CONTROL
+            | VK_LCONTROL
+            | VK_RCONTROL
+            | VK_MENU
+            | VK_LMENU
+            | VK_RMENU
+            | VK_LWIN
+            | VK_RWIN
+            | VK_APPS
+            | VK_CAPITAL
+            | VK_NUMLOCK
+            | VK_SCROLL
+    )
+}
+
+unsafe fn get_active_focus_hwnd() -> HWND {
+    let hwnd_fg = GetForegroundWindow();
+    if hwnd_fg == 0 {
+        return 0;
+    }
+    let tid = GetWindowThreadProcessId(hwnd_fg, std::ptr::null_mut());
+    let mut gui: GUITHREADINFO = std::mem::zeroed();
+    gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    if GetGUIThreadInfo(tid, &mut gui) != 0 && gui.hwndFocus != 0 {
+        gui.hwndFocus
+    } else {
+        hwnd_fg
+    }
 }
 
 pub struct KeyboardHook;
@@ -76,6 +114,7 @@ pub struct KeyboardHook;
 impl KeyboardHook {
     pub fn init(hwnd: HWND, hinstance: HINSTANCE) {
         unsafe {
+            MAIN_MSG_HWND = hwnd;
             let cfg = bornomala_engine::AppConfig::load();
             let initial_scheme = match cfg.default_mode.as_str() {
                 "unicode" => InputScheme::ClassicUnicode,
@@ -85,19 +124,14 @@ impl KeyboardHook {
             };
 
             let mut engine = BornomalaEngine::new(initial_scheme);
-            for rule in &cfg.custom_rules {
-                if rule.enabled {
-                    engine
-                        .expander_mut()
-                        .insert_snippet(rule.trigger.clone(), rule.replacement.clone());
-                }
-            }
+            engine.apply_config(&cfg);
             GLOBAL_ENGINE = Some(Mutex::new(engine));
 
             Self::register_all_hotkeys(hwnd, &cfg);
 
-            // Install low-level keyboard hook
+            // Install low-level keyboard and mouse hooks
             HOOK_HANDLE = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_keyboard_proc, hinstance, 0);
+            MOUSE_HOOK_HANDLE = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, hinstance, 0);
         }
     }
 
@@ -150,15 +184,20 @@ impl KeyboardHook {
 
             if let Some(ref engine_mutex) = GLOBAL_ENGINE {
                 if let Ok(mut engine) = engine_mutex.lock() {
-                    for rule in &cfg.custom_rules {
-                        if rule.enabled {
-                            engine
-                                .expander_mut()
-                                .insert_snippet(rule.trigger.clone(), rule.replacement.clone());
-                        }
-                    }
+                    engine.apply_config(&cfg);
                 }
             }
+        }
+    }
+
+    pub fn cancel_active_composition() {
+        unsafe {
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(mut engine) = engine_mutex.lock() {
+                    engine.interrupt_composition();
+                }
+            }
+            super::candidate_window::CandidateWindow::hide();
         }
     }
 
@@ -196,7 +235,7 @@ impl KeyboardHook {
             }
             _ => {}
         }
-        super::candidate_window::CandidateWindow::hide();
+        Self::cancel_active_composition();
     }
 
     pub fn on_candidate_clicked(idx: usize) {
@@ -207,21 +246,7 @@ impl KeyboardHook {
                         .phonetic_engine_mut()
                         .select_candidate_and_commit(idx)
                     {
-                        for edit in &action.edits {
-                            match edit {
-                                TextEdit::ReplaceLast { count, text } => {
-                                    inject_backspaces(*count);
-                                    inject_unicode_text(text);
-                                }
-                                TextEdit::Insert(text) => {
-                                    inject_unicode_text(text);
-                                }
-                                TextEdit::DeleteBack(count) => {
-                                    inject_backspaces(*count);
-                                }
-                                _ => {}
-                            }
-                        }
+                        apply_text_edits(&action.edits);
                     }
                     super::candidate_window::CandidateWindow::hide();
                 }
@@ -235,6 +260,10 @@ impl KeyboardHook {
                 UnhookWindowsHookEx(HOOK_HANDLE);
                 HOOK_HANDLE = 0;
             }
+            if MOUSE_HOOK_HANDLE != 0 {
+                UnhookWindowsHookEx(MOUSE_HOOK_HANDLE);
+                MOUSE_HOOK_HANDLE = 0;
+            }
             UnregisterHotKey(hwnd, ID_HOTKEY_F12);
             UnregisterHotKey(hwnd, ID_HOTKEY_CTRL_SPACE);
             UnregisterHotKey(hwnd, ID_HOTKEY_UNICODE);
@@ -243,6 +272,27 @@ impl KeyboardHook {
             UnregisterHotKey(hwnd, ID_HOTKEY_CONVERTER);
         }
     }
+}
+
+unsafe extern "system" fn low_level_mouse_proc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if code >= 0 {
+        let msg = wparam as u32;
+        if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
+            && super::candidate_window::CandidateWindow::is_visible()
+        {
+            let mhs = &*(lparam as *const MSLLHOOKSTRUCT);
+            if !super::candidate_window::CandidateWindow::contains_screen_point(mhs.pt)
+                && MAIN_MSG_HWND != 0
+            {
+                PostMessageW(MAIN_MSG_HWND, WM_BORNOMALA_CANCEL_COMPOSITION, 0, 0);
+            }
+        }
+    }
+    CallNextHookEx(MOUSE_HOOK_HANDLE, code, wparam, lparam)
 }
 
 unsafe extern "system" fn low_level_keyboard_proc(
@@ -256,7 +306,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
     let scheme = FloatingToolbar::get_scheme();
     if scheme == InputScheme::PassThrough {
-        super::candidate_window::CandidateWindow::hide();
+        if super::candidate_window::CandidateWindow::is_visible() {
+            KeyboardHook::cancel_active_composition();
+        }
         return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
     }
 
@@ -264,33 +316,47 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let msg = wparam as u32;
 
     // Check if injected by ourselves (LLKHF_INJECTED = 0x00000010)
-    if (kbd.flags & 0x00000010) != 0 {
-        return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
-    }
-
-    // Pass through control combos like Ctrl+C, Ctrl+V, Alt+Tab
-    let ctrl_down = (GetKeyState(VK_CONTROL as i32) as i16) < 0;
-    let alt_down = (GetKeyState(VK_MENU as i32) as i16) < 0;
-    if ctrl_down || alt_down {
+    if (kbd.flags & LLKHF_INJECTED) != 0 {
         return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
     }
 
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-        let shift_down = (GetKeyState(VK_SHIFT as i32) as i16) < 0;
         let vk = kbd.vkCode;
 
-        // Skip modifiers
-        if vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU {
+        // Always pass through pure modifier & lock keys without resetting composition
+        if is_modifier_or_lock_vk(vk) {
             return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
         }
+
+        let ctrl_down = is_vk_down_async(VK_CONTROL)
+            || is_vk_down_async(VK_LCONTROL)
+            || is_vk_down_async(VK_RCONTROL);
+        let alt_down = is_vk_down_async(VK_MENU)
+            || is_vk_down_async(VK_LMENU)
+            || is_vk_down_async(VK_RMENU);
+        let win_down = is_vk_down_async(VK_LWIN) || is_vk_down_async(VK_RWIN);
+
+        // Pass through shortcut chords like Ctrl+A/C/X/V/Z, Alt+Tab, Win+V
+        // while silently finalizing any active composition and closing the popup.
+        if ctrl_down || alt_down || win_down {
+            KeyboardHook::cancel_active_composition();
+            return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
+        }
+
+        let shift_down = is_vk_down_async(VK_SHIFT)
+            || is_vk_down_async(VK_LSHIFT)
+            || is_vk_down_async(VK_RSHIFT);
 
         // Map VK to char
         let ch = match vk {
             0x41..=0x5A => {
-                // A-Z
-                let base = if shift_down { 'A' } else { 'a' };
+                // A-Z (respect CapsLock for Phonetic case sensitivity if not Shift-modified)
+                let caps_on = scheme == InputScheme::Phonetic
+                    && (GetKeyState(VK_CAPITAL as i32) & 1) != 0;
+                let upper = shift_down ^ caps_on;
+                let base = if upper { b'A' } else { b'a' };
                 let offset = (vk - 0x41) as u8;
-                Some((base as u8 + offset) as char)
+                Some((base + offset) as char)
             }
             0x30..=0x39 => {
                 // 0-9
@@ -337,32 +403,26 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     engine.set_scheme(scheme);
                 }
 
+                // Reset stale composition if user switched focus/control since last key
+                let cur_focus = get_active_focus_hwnd();
+                if LAST_TARGET_HWND != 0 && cur_focus != 0 && cur_focus != LAST_TARGET_HWND {
+                    engine.interrupt_composition();
+                    super::candidate_window::CandidateWindow::hide();
+                }
+                if cur_focus != 0 {
+                    LAST_TARGET_HWND = cur_focus;
+                }
+
                 let event = KeyEvent::new_down(vk, ch, shift_down, ctrl_down, alt_down);
                 let action = engine.process_key(&event);
 
-                let mut handled_edits = false;
-                for edit in &action.edits {
-                    match edit {
-                        TextEdit::Insert(text) => {
-                            inject_unicode_text(text);
-                            handled_edits = true;
-                        }
-                        TextEdit::ReplaceLast { count, text } => {
-                            inject_backspaces(*count);
-                            inject_unicode_text(text);
-                            handled_edits = true;
-                        }
-                        TextEdit::DeleteBack(count) => {
-                            inject_backspaces(*count);
-                            handled_edits = true;
-                        }
-                        TextEdit::PassThrough => {}
-                    }
-                }
+                let handled_edits = apply_text_edits(&action.edits);
 
                 if handled_edits || action.consumed {
                     // Update live candidate preview window for Phonetic mode
-                    if engine.active_scheme() == InputScheme::Phonetic {
+                    if engine.active_scheme() == InputScheme::Phonetic
+                        && engine.phonetic_engine().suggestions_enabled()
+                    {
                         let candidates = engine.phonetic_engine().current_candidates();
                         if !candidates.is_empty() {
                             let roman = engine.phonetic_engine().roman_buffer();
@@ -378,6 +438,10 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     }
 
                     return 1; // Intercept and block original ASCII key
+                } else if engine.active_scheme() == InputScheme::Phonetic
+                    && engine.phonetic_engine().roman_buffer().is_empty()
+                {
+                    super::candidate_window::CandidateWindow::hide();
                 }
             }
         }
@@ -386,12 +450,37 @@ unsafe extern "system" fn low_level_keyboard_proc(
     CallNextHookEx(HOOK_HANDLE, code, wparam, lparam)
 }
 
-unsafe fn inject_backspaces(count: usize) {
-    if count == 0 {
+unsafe fn apply_text_edits(edits: &[TextEdit]) -> bool {
+    let mut handled = false;
+    for edit in edits {
+        match edit {
+            TextEdit::Insert(text) => {
+                send_replacement(0, text);
+                handled = true;
+            }
+            TextEdit::ReplaceLast { count, text } => {
+                send_replacement(*count, text);
+                handled = true;
+            }
+            TextEdit::DeleteBack(count) => {
+                send_replacement(*count, "");
+                handled = true;
+            }
+            TextEdit::PassThrough => {}
+        }
+    }
+    handled
+}
+
+unsafe fn send_replacement(backspace_count: usize, text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if backspace_count == 0 && wide.is_empty() {
         return;
     }
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(count * 2);
-    for _ in 0..count {
+
+    let mut inputs: Vec<INPUT> = Vec::with_capacity((backspace_count + wide.len()) * 2);
+
+    for _ in 0..backspace_count {
         let mut in_down: INPUT = std::mem::zeroed();
         in_down.input_type = INPUT_KEYBOARD;
         in_down.ki.wVk = VK_BACK as u16;
@@ -403,39 +492,39 @@ unsafe fn inject_backspaces(count: usize) {
         in_up.ki.dwFlags = KEYEVENTF_KEYUP;
         inputs.push(in_up);
     }
-    SendInput(
-        inputs.len() as u32,
-        inputs.as_ptr(),
-        std::mem::size_of::<INPUT>() as i32,
-    );
-}
 
-unsafe fn inject_unicode_text(text: &str) {
-    let wide: Vec<u16> = text.encode_utf16().collect();
-    if wide.is_empty() {
-        return;
-    }
-
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(wide.len() * 2);
     for &code_unit in &wide {
-        // Key down
-        let mut in_down: INPUT = std::mem::zeroed();
-        in_down.input_type = INPUT_KEYBOARD;
-        in_down.ki.wScan = code_unit;
-        in_down.ki.dwFlags = KEYEVENTF_UNICODE;
-        inputs.push(in_down);
+        if code_unit == b'\n' as u16 {
+            let mut in_down: INPUT = std::mem::zeroed();
+            in_down.input_type = INPUT_KEYBOARD;
+            in_down.ki.wVk = VK_RETURN as u16;
+            inputs.push(in_down);
 
-        // Key up
-        let mut in_up: INPUT = std::mem::zeroed();
-        in_up.input_type = INPUT_KEYBOARD;
-        in_up.ki.wScan = code_unit;
-        in_up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        inputs.push(in_up);
+            let mut in_up: INPUT = std::mem::zeroed();
+            in_up.input_type = INPUT_KEYBOARD;
+            in_up.ki.wVk = VK_RETURN as u16;
+            in_up.ki.dwFlags = KEYEVENTF_KEYUP;
+            inputs.push(in_up);
+        } else {
+            let mut in_down: INPUT = std::mem::zeroed();
+            in_down.input_type = INPUT_KEYBOARD;
+            in_down.ki.wScan = code_unit;
+            in_down.ki.dwFlags = KEYEVENTF_UNICODE;
+            inputs.push(in_down);
+
+            let mut in_up: INPUT = std::mem::zeroed();
+            in_up.input_type = INPUT_KEYBOARD;
+            in_up.ki.wScan = code_unit;
+            in_up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            inputs.push(in_up);
+        }
     }
 
-    SendInput(
-        inputs.len() as u32,
-        inputs.as_ptr(),
-        std::mem::size_of::<INPUT>() as i32,
-    );
+    if !inputs.is_empty() {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
+    }
 }
