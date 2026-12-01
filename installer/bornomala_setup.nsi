@@ -54,11 +54,11 @@ Var FontConflictPolicy ; 0 = Ask, 1 = Install All (Replace All), 2 = Skip All
 !define MUI_WELCOMEPAGE_TEXT "বর্ণমালা হলো ১০০% মুক্ত, ওপেন সোর্স, অফলাইন ও আধুনিক বাংলা টাইপিং স্যুট।$\r$\n$\r$\nসুবিধাসমূহ:$\r$\n• ক্লাসিক ইউনিকোড ও ফোনেটিক রোমানাইজড টাইপিং (Avro ও Bijoy স্টাইল)$\r$\n• সুতোন্নী (SutonnyMJ) এএনএসআই লেআউট ও হাই-স্পিড রূপান্তরকারী$\r$\n• সরকারি প্রমিত ও নান্দনিক ১০টি প্রিলোডেড ফন্ট (নিকশ, সুতোন্নীএমজে, আদর্শলিপি, সুমিব্রাশ ইত্যাদি)$\r$\n• কোনো ক্র্যাক নেই, কোনো ভাইরাস নেই, কোনো লাইসেন্স কি-র প্রয়োজন নেই।$\r$\n$\r$\nইনস্টলেশন শুরু করতে [পরবর্তী] বাটনে ক্লিক করুন।"
 !insertmacro MUI_PAGE_WELCOME
 
-; License Page (Terms & Conditions — Clean Native UTF-16LE with BOM)
+; License Page (Terms & Conditions — RTF with explicit Nirmala UI Unicode font for RichEdit20W)
 !define MUI_LICENSEPAGE_CHECKBOX
 !define MUI_LICENSEPAGE_TEXT_TOP "বর্ণমালা ব্যবহারের পূর্বে অনুগ্রহ করে শর্তাবলী ও অফলাইন নীতিমালা পাঠ করুন:"
 !define MUI_LICENSEPAGE_CHECKBOX_TEXT "আমি শর্তাবলী ও গোপনীয়তার নীতিমালা পড়েছি এবং সম্মত আছি (I Agree)"
-!insertmacro MUI_PAGE_LICENSE "terms.txt"
+!insertmacro MUI_PAGE_LICENSE "terms.rtf"
 
 ; Components Selection Page
 !define MUI_COMPONENTSPAGE_TEXT_TOP "যেসব উপাদান ইনস্টল করতে চান তা নির্বাচন করুন:"
