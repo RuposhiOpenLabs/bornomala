@@ -8,6 +8,7 @@ pub mod changelog;
 pub mod converter;
 pub mod hook;
 pub mod layout_viewer;
+pub mod menu_icons;
 pub mod settings;
 pub mod snippet_picker;
 pub mod splash;
@@ -228,6 +229,7 @@ pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
 
         // Cleanup
         assets::cleanup_assets();
+        menu_icons::cleanup();
         KeyboardHook::cleanup(hwnd);
         SYSTEM_TRAY = None;
         if h_mutex != 0 {

@@ -266,6 +266,10 @@ pub const MF_SEPARATOR: u32 = 0x00000800;
 pub const TPM_LEFTALIGN: u32 = 0x0000;
 pub const TPM_RIGHTBUTTON: u32 = 0x0002;
 pub const TPM_BOTTOMALIGN: u32 = 0x0020;
+pub const MIIM_BITMAP: u32 = 0x00000080;
+pub const MIM_STYLE: u32 = 0x00000010;
+pub const MNS_CHECKORBMP: u32 = 0x04000000;
+pub const SM_CXSMICON: i32 = 49;
 
 // Clipboard
 pub const CF_TEXT: u32 = 1;
@@ -480,6 +484,33 @@ pub struct BITMAPINFOHEADER {
 pub struct BITMAPINFO {
     pub bmiHeader: BITMAPINFOHEADER,
     pub bmiColors: [u32; 1],
+}
+
+#[repr(C)]
+pub struct MENUINFO {
+    pub cbSize: u32,
+    pub fMask: u32,
+    pub dwStyle: u32,
+    pub cyMax: u32,
+    pub hbrBack: HBRUSH,
+    pub dwContextHelpID: u32,
+    pub dwMenuData: usize,
+}
+
+#[repr(C)]
+pub struct MENUITEMINFOW {
+    pub cbSize: u32,
+    pub fMask: u32,
+    pub fType: u32,
+    pub fState: u32,
+    pub wID: u32,
+    pub hSubMenu: HMENU,
+    pub hbmpChecked: HBITMAP,
+    pub hbmpUnchecked: HBITMAP,
+    pub dwItemData: usize,
+    pub dwTypeData: LPWSTR,
+    pub cch: u32,
+    pub hbmpItem: HBITMAP,
 }
 
 #[link(name = "user32")]
@@ -722,6 +753,14 @@ extern "system" {
     pub fn CreatePopupMenu() -> HMENU;
     pub fn AppendMenuW(hMenu: HMENU, uFlags: u32, uIDNewItem: usize, lpNewItem: *const u16)
         -> BOOL;
+    pub fn GetMenuItemCount(hMenu: HMENU) -> i32;
+    pub fn SetMenuInfo(hMenu: HMENU, lpcmi: *const MENUINFO) -> BOOL;
+    pub fn SetMenuItemInfoW(
+        hMenu: HMENU,
+        item: u32,
+        fByPosition: BOOL,
+        lpmii: *const MENUITEMINFOW,
+    ) -> BOOL;
     pub fn TrackPopupMenu(
         hMenu: HMENU,
         uFlags: u32,

@@ -5,9 +5,7 @@
 use super::api::*;
 use super::assets::{self, IconId};
 use super::theme::WinTheme;
-use super::tray::{
-    SystemTray, ID_MENU_ANSI, ID_MENU_ENGLISH, ID_MENU_PHONETIC, ID_MENU_UNICODE,
-};
+use super::tray::SystemTray;
 use bornomala_engine::InputScheme;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -466,41 +464,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
 
                 let hmenu = CreatePopupMenu();
                 let current = CURRENT_SCHEME.load(Ordering::SeqCst);
-
-                let add_menu_item = |menu: HMENU, id: usize, label: &str, is_checked: bool| {
-                    let mut flags = MF_STRING;
-                    if is_checked {
-                        flags |= MF_CHECKED;
-                    }
-                    let wide = to_wide(label);
-                    AppendMenuW(menu, flags, id, wide.as_ptr());
-                };
-
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_UNICODE,
-                    "ইউনিকোড (Unicode)\tCtrl+Alt+V",
-                    current == 0,
-                );
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_ANSI,
-                    "বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
-                    current == 1,
-                );
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_PHONETIC,
-                    "ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
-                    current == 2,
-                );
-                AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_ENGLISH,
-                    "English (Pass-through)\tCtrl+Alt+E",
-                    current == 3,
-                );
+                SystemTray::append_scheme_items(hmenu, current, true);
 
                 SetForegroundWindow(hwnd);
                 TrackPopupMenu(
