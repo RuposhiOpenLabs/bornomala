@@ -4,8 +4,10 @@
 
 use super::api::*;
 use super::assets::{self, IconId};
-use super::converter::ConverterWindow;
 use super::theme::WinTheme;
+use super::tray::{
+    SystemTray, ID_MENU_ANSI, ID_MENU_ENGLISH, ID_MENU_PHONETIC, ID_MENU_UNICODE,
+};
 use bornomala_engine::InputScheme;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -46,22 +48,7 @@ const RECT_BTN_CLOSE: RECT = RECT {
     bottom: 28,
 };
 
-// Command IDs
-const ID_MODE_UNICODE: usize = 101;
-const ID_MODE_ANSI: usize = 102;
-const ID_MODE_PHONETIC: usize = 103;
-const ID_MODE_ENGLISH: usize = 104;
-
-const ID_MENU_CONVERTER: usize = 201;
-const ID_MENU_TRAY: usize = 202;
-const ID_MENU_KEYBOARD: usize = 203;
-const ID_MENU_SETTINGS: usize = 204;
-const ID_MENU_ABOUT: usize = 205;
-const ID_MENU_UPDATE: usize = 206;
-const ID_MENU_EXIT: usize = 207;
-const ID_MENU_SNIPPETS: usize = 208;
-const ID_MENU_CHANGELOG: usize = 209;
-const ID_MENU_TOGGLE_DIGITS: usize = 210;
+// (Toolbar command routing is unified with SystemTray::handle_menu_command)
 
 #[allow(dead_code)]
 pub struct FloatingToolbar {
@@ -236,119 +223,7 @@ impl FloatingToolbar {
 }
 
 unsafe fn show_toolbar_popup_menu(hwnd: HWND, screen_pt: POINT, include_modes: bool) {
-    let hmenu = CreatePopupMenu();
-    let current = CURRENT_SCHEME.load(Ordering::SeqCst);
-    let cfg = bornomala_engine::AppConfig::load();
-
-    let add_checked = |menu: HMENU, id: usize, label: &str, is_checked: bool| {
-        let mut flags = MF_STRING;
-        if is_checked {
-            flags |= MF_CHECKED;
-        }
-        AppendMenuW(menu, flags, id, to_wide(label).as_ptr());
-    };
-    let add_sep = |menu: HMENU| {
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-    };
-
-    if include_modes {
-        add_checked(
-            hmenu,
-            ID_MODE_UNICODE,
-            "🇧🇩  ইউনিকোড (Unicode)\tCtrl+Alt+V",
-            current == 0,
-        );
-        add_checked(
-            hmenu,
-            ID_MODE_ANSI,
-            "🇧🇩  বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
-            current == 1,
-        );
-        add_checked(
-            hmenu,
-            ID_MODE_PHONETIC,
-            "🇧🇩  ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
-            current == 2,
-        );
-        add_sep(hmenu);
-        add_checked(
-            hmenu,
-            ID_MODE_ENGLISH,
-            "🇬🇧  English (Pass-through)\tCtrl+Alt+E",
-            current == 3,
-        );
-        add_sep(hmenu);
-    }
-
-    add_checked(
-        hmenu,
-        ID_MENU_KEYBOARD,
-        "⌨  কীবোর্ড লেআউট ভিউয়ার (Visual OSK)...",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_SNIPPETS,
-        "⚡  স্নিপেট ও বাংলা তারিখ পিকার (Ctrl+;)",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_CONVERTER,
-        "🔄  রূপান্তরকারী ও কথায় (Converter)...",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_TOGGLE_DIGITS,
-        "🔢  বাংলা সংখ্যা (০–৯) মোড",
-        cfg.bangla_digits,
-    );
-    add_sep(hmenu);
-    add_checked(
-        hmenu,
-        ID_MENU_SETTINGS,
-        "⚙  কনফিগারেশন ও সেটিংস (Settings)...",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_CHANGELOG,
-        "✨  নতুন পরিবর্তনসমূহ (What's New)",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_ABOUT,
-        "ℹ  বর্ণমালা পরিচিতি (About Bornomala)...",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_TRAY,
-        "⬇  টাস্কবারে পাঠান (Send to system tray)",
-        false,
-    );
-    add_checked(
-        hmenu,
-        ID_MENU_UPDATE,
-        "🔄  আপডেট পরীক্ষা করুন (Check for Updates)...",
-        false,
-    );
-    add_sep(hmenu);
-    add_checked(hmenu, ID_MENU_EXIT, "✕  প্রস্থান (Exit Bornomala)", false);
-
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(
-        hmenu,
-        0,
-        screen_pt.x,
-        screen_pt.y,
-        0,
-        hwnd,
-        std::ptr::null(),
-    );
-    DestroyMenu(hmenu);
+    SystemTray::show_context_menu(hwnd, screen_pt, true, include_modes, false);
 }
 
 unsafe extern "system" fn toolbar_wnd_proc(
@@ -603,27 +478,27 @@ unsafe extern "system" fn toolbar_wnd_proc(
 
                 add_menu_item(
                     hmenu,
-                    ID_MODE_UNICODE,
-                    "🇧🇩  ইউনিকোড (Unicode)\tCtrl+Alt+V",
+                    ID_MENU_UNICODE,
+                    "ইউনিকোড (Unicode)\tCtrl+Alt+V",
                     current == 0,
                 );
                 add_menu_item(
                     hmenu,
-                    ID_MODE_ANSI,
-                    "🇧🇩  বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
+                    ID_MENU_ANSI,
+                    "বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
                     current == 1,
                 );
                 add_menu_item(
                     hmenu,
-                    ID_MODE_PHONETIC,
-                    "🇧🇩  ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
+                    ID_MENU_PHONETIC,
+                    "ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
                     current == 2,
                 );
                 AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
                 add_menu_item(
                     hmenu,
-                    ID_MODE_ENGLISH,
-                    "🇬🇧  English (Pass-through)\tCtrl+Alt+E",
+                    ID_MENU_ENGLISH,
+                    "English (Pass-through)\tCtrl+Alt+E",
                     current == 3,
                 );
 
@@ -637,6 +512,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     hwnd,
                     std::ptr::null(),
                 );
+                PostMessageW(hwnd, WM_NULL, 0, 0);
                 DestroyMenu(hmenu);
                 return 0;
             }
@@ -679,51 +555,8 @@ unsafe extern "system" fn toolbar_wnd_proc(
 
         WM_COMMAND => {
             let cmd_id = wparam & 0xFFFF;
-            match cmd_id {
-                ID_MODE_UNICODE => {
-                    FloatingToolbar::set_scheme(InputScheme::ClassicUnicode);
-                }
-                ID_MODE_ANSI => {
-                    FloatingToolbar::set_scheme(InputScheme::ClassicAnsi);
-                }
-                ID_MODE_PHONETIC => {
-                    FloatingToolbar::set_scheme(InputScheme::Phonetic);
-                }
-                ID_MODE_ENGLISH => {
-                    FloatingToolbar::set_scheme(InputScheme::PassThrough);
-                }
-                ID_MENU_CONVERTER => {
-                    ConverterWindow::open();
-                }
-                ID_MENU_TRAY => {
-                    super::minimize_toolbar_to_tray();
-                }
-                ID_MENU_KEYBOARD => {
-                    super::layout_viewer::LayoutViewerWindow::open();
-                }
-                ID_MENU_SNIPPETS => {
-                    super::snippet_picker::SnippetPickerWindow::open(GetForegroundWindow());
-                }
-                ID_MENU_TOGGLE_DIGITS => {
-                    super::hook::KeyboardHook::toggle_bangla_digits();
-                }
-                ID_MENU_CHANGELOG => {
-                    super::changelog::ChangelogWindow::open(false);
-                }
-                ID_MENU_SETTINGS => {
-                    super::settings::SettingsWindow::open();
-                }
-                ID_MENU_ABOUT => {
-                    super::about::AboutWindow::open();
-                }
-                ID_MENU_UPDATE => {
-                    super::updater::trigger_manual_update_check(env!("CARGO_PKG_VERSION"));
-                }
-                ID_MENU_EXIT => {
-                    PostQuitMessage(0);
-                }
-                _ => {}
-            }
+            SystemTray::handle_menu_command(cmd_id);
+            super::sync_tray_tooltip();
             0
         }
 

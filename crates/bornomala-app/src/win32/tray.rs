@@ -9,12 +9,12 @@ use std::sync::atomic::Ordering;
 
 pub const ID_TRAY_ICON: u32 = 1001;
 
-// Menu Command IDs
+// Menu Command IDs (shared by System Tray & Floating Toolbar)
 const ID_MENU_HEADER: usize = 2000;
-const ID_MENU_UNICODE: usize = 2001;
-const ID_MENU_ANSI: usize = 2002;
-const ID_MENU_PHONETIC: usize = 2003;
-const ID_MENU_ENGLISH: usize = 2004;
+pub const ID_MENU_UNICODE: usize = 2001;
+pub const ID_MENU_ANSI: usize = 2002;
+pub const ID_MENU_PHONETIC: usize = 2003;
+pub const ID_MENU_ENGLISH: usize = 2004;
 const ID_MENU_CONVERTER: usize = 2005;
 const ID_MENU_TOOLBAR: usize = 2006;
 const ID_MENU_GITHUB: usize = 2007;
@@ -30,6 +30,7 @@ const ID_MENU_LAYOUT_VIEWER: usize = 2016;
 const ID_MENU_SNIPPET_PICKER: usize = 2017;
 const ID_MENU_CHANGELOG: usize = 2018;
 const ID_MENU_KOTHAY: usize = 2019;
+const ID_MENU_SEND_TRAY: usize = 2020;
 
 #[allow(dead_code)]
 pub struct SystemTray {
@@ -144,191 +145,244 @@ impl SystemTray {
                 WM_RBUTTONUP => {
                     let mut pt: POINT = std::mem::zeroed();
                     GetCursorPos(&mut pt);
-
-                    let hmenu = CreatePopupMenu();
-                    let current = CURRENT_SCHEME.load(Ordering::SeqCst);
-
-                    let add_item =
-                        |menu: HMENU, id: usize, text: &str, checked: bool, disabled: bool| {
-                            let mut flags = MF_STRING;
-                            if checked {
-                                flags |= MF_CHECKED;
-                            }
-                            if disabled {
-                                flags |= MF_GRAYED;
-                            }
-                            let wide = to_wide(text);
-                            AppendMenuW(menu, flags, id, wide.as_ptr());
-                        };
-
-                    let add_sep = |menu: HMENU| {
-                        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                    };
-
-                    let header_lbl =
-                        format!("Bornomala (বর্ণমালা) v{}", env!("CARGO_PKG_VERSION"));
-                    add_item(hmenu, ID_MENU_HEADER, &header_lbl, false, true);
-
-                    let date_lbl = format!(
-                        "📅 আজকের তারিখ: {} (কপি করুন)",
-                        TextExpander::current_bangla_date_string()
-                    );
-                    add_item(hmenu, ID_MENU_BANG_DATE, &date_lbl, false, false);
-                    add_sep(hmenu);
-
-                    let cfg = AppConfig::load();
-
-                    add_item(
-                        hmenu,
-                        ID_MENU_UNICODE,
-                        "  ইউনিকোড মোড (Ctrl+Alt+V)",
-                        current == 0,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_ANSI,
-                        "  বিজয় এএনএসআই মোড (Ctrl+Alt+B)",
-                        current == 1,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_PHONETIC,
-                        "  ফোনেটিক মোড (F12)",
-                        current == 2,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_ENGLISH,
-                        "  ইংরেজি মোড (Ctrl+Alt+E)",
-                        current == 3,
-                        false,
-                    );
-                    add_sep(hmenu);
-
-                    add_item(
-                        hmenu,
-                        ID_MENU_TOGGLE_DIGITS,
-                        "বাংলা সংখ্যা (০–৯) ব্যবহার করুন",
-                        cfg.bangla_digits,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_TOGGLE_ATOMIC_BS,
-                        "অ্যাটমিক ব্যাকস্পেস (পুরো যুক্তবর্ণ)",
-                        cfg.atomic_backspace,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_TOGGLE_PER_APP,
-                        "অ্যাপ অনুযায়ী অটো-মোড (Per-App Switch)",
-                        cfg.per_app_mode_switching,
-                        false,
-                    );
-                    add_sep(hmenu);
-
-                    add_item(
-                        hmenu,
-                        ID_MENU_TOOLBAR,
-                        "📌 ফ্লোটিং বার দেখান/লুকান (Toggle Bar)",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_CONVERTER,
-                        "🔄 বাংলা রূপান্তরকারী (Converter)...",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_KOTHAY,
-                        "🔢 সংখ্যা থেকে কথায় রূপান্তর (Number to Words)...",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_LAYOUT_VIEWER,
-                        "⌨ কীবোর্ড লেআউট ভিউয়ার (OSK)...",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_SNIPPET_PICKER,
-                        "⚡ স্নিপেট ও তারিখ পিকার (Ctrl+;)...",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_SETTINGS,
-                        "⚙ কনফিগারেশন ও সেটিংস (Settings)...",
-                        false,
-                        false,
-                    );
-                    add_sep(hmenu);
-
-                    add_item(
-                        hmenu,
-                        ID_MENU_CHANGELOG,
-                        "✨ নতুন পরিবর্তনসমূহ (What's New)",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_GITHUB,
-                        "🌐 সোর্স কোড ও ডকুমেন্টেশন (GitHub)",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_ABOUT,
-                        "ℹ বর্ণমালা পরিচিতি (About)",
-                        false,
-                        false,
-                    );
-                    add_item(
-                        hmenu,
-                        ID_MENU_UPDATE,
-                        "🔄 আপডেট পরীক্ষা করুন (Check for Updates)...",
-                        false,
-                        false,
-                    );
-                    add_sep(hmenu);
-
-                    add_item(
-                        hmenu,
-                        ID_MENU_EXIT,
-                        "❌ সম্পূর্ণ প্রস্থান করুন (Exit)",
-                        false,
-                        false,
-                    );
-
-                    SetForegroundWindow(hwnd);
-                    TrackPopupMenu(
-                        hmenu,
-                        TPM_RIGHTBUTTON,
-                        pt.x,
-                        pt.y,
-                        0,
-                        hwnd,
-                        std::ptr::null(),
-                    );
-                    DestroyMenu(hmenu);
+                    Self::show_context_menu(hwnd, pt, false, true, true);
                 }
 
                 _ => {}
             }
         }
+    }
+
+    /// Displays the compact grouped Bornomala popup menu with hover-expandable submenus
+    /// (`MF_POPUP`). Shared across System Tray right-click and Floating Toolbar menus.
+    pub unsafe fn show_context_menu(
+        hwnd: HWND,
+        screen_pt: POINT,
+        from_toolbar: bool,
+        include_modes: bool,
+        bottom_align: bool,
+    ) {
+        let hmenu = CreatePopupMenu();
+        let current = CURRENT_SCHEME.load(Ordering::SeqCst);
+        let cfg = AppConfig::load();
+
+        let add_item = |menu: HMENU, id: usize, text: &str, checked: bool, disabled: bool| {
+            let mut flags = MF_STRING;
+            if checked {
+                flags |= MF_CHECKED;
+            }
+            if disabled {
+                flags |= MF_GRAYED;
+            }
+            let wide = to_wide(text);
+            AppendMenuW(menu, flags, id, wide.as_ptr());
+        };
+
+        let add_sep = |menu: HMENU| {
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        };
+
+        let add_group = |parent: HMENU, sub: HMENU, label: &str| {
+            let wide = to_wide(label);
+            AppendMenuW(parent, MF_POPUP, sub, wide.as_ptr());
+        };
+
+        let header_lbl = format!("Bornomala (বর্ণমালা) v{}", env!("CARGO_PKG_VERSION"));
+        add_item(hmenu, ID_MENU_HEADER, &header_lbl, false, true);
+        add_sep(hmenu);
+
+        // Group 1: Keyboard Modes (collapsible hover submenu)
+        if include_modes {
+            let mode_sub = CreatePopupMenu();
+            add_item(
+                mode_sub,
+                ID_MENU_UNICODE,
+                "ইউনিকোড মোড (Unicode)\tCtrl+Alt+V",
+                current == 0,
+                false,
+            );
+            add_item(
+                mode_sub,
+                ID_MENU_ANSI,
+                "বিজয় এএনএসআই মোড (Bijoy ANSI)\tCtrl+Alt+B",
+                current == 1,
+                false,
+            );
+            add_item(
+                mode_sub,
+                ID_MENU_PHONETIC,
+                "ফোনেটিক মোড (Avro Phonetic)\tF12",
+                current == 2,
+                false,
+            );
+            add_sep(mode_sub);
+            add_item(
+                mode_sub,
+                ID_MENU_ENGLISH,
+                "ইংরেজি মোড (Pass-through)\tCtrl+Alt+E",
+                current == 3,
+                false,
+            );
+
+            let active_name = match current {
+                0 => "ইউনিকোড",
+                1 => "বিজয় ANSI",
+                2 => "ফোনেটিক",
+                _ => "ইংরেজি",
+            };
+            let group_lbl = format!("কীবোর্ড মোড (সক্রিয়: {})", active_name);
+            add_group(hmenu, mode_sub, &group_lbl);
+        }
+
+        // Group 2: Typing Options & Toggles (collapsible hover submenu)
+        let opt_sub = CreatePopupMenu();
+        add_item(
+            opt_sub,
+            ID_MENU_TOGGLE_DIGITS,
+            "বাংলা সংখ্যা (০–৯) ব্যবহার করুন",
+            cfg.bangla_digits,
+            false,
+        );
+        add_item(
+            opt_sub,
+            ID_MENU_TOGGLE_ATOMIC_BS,
+            "অ্যাটমিক ব্যাকস্পেস (পুরো যুক্তবর্ণ)",
+            cfg.atomic_backspace,
+            false,
+        );
+        add_item(
+            opt_sub,
+            ID_MENU_TOGGLE_PER_APP,
+            "অ্যাপ অনুযায়ী অটো-মোড (Per-App Switch)",
+            cfg.per_app_mode_switching,
+            false,
+        );
+        add_group(hmenu, opt_sub, "টাইপিং ও আচরণ (Typing Options)");
+
+        // Group 3: Tools & Utilities (collapsible hover submenu)
+        let tools_sub = CreatePopupMenu();
+        let date_lbl = format!(
+            "আজকের তারিখ: {} (কপি)",
+            TextExpander::current_bangla_date_string()
+        );
+        add_item(tools_sub, ID_MENU_BANG_DATE, &date_lbl, false, false);
+        add_sep(tools_sub);
+        add_item(
+            tools_sub,
+            ID_MENU_CONVERTER,
+            "বাংলা রূপান্তরকারী (Converter)...",
+            false,
+            false,
+        );
+        add_item(
+            tools_sub,
+            ID_MENU_KOTHAY,
+            "সংখ্যা থেকে কথায় রূপান্তর (Number to Words)...",
+            false,
+            false,
+        );
+        add_item(
+            tools_sub,
+            ID_MENU_LAYOUT_VIEWER,
+            "কীবোর্ড লেআউট ভিউয়ার (Visual OSK)...",
+            false,
+            false,
+        );
+        add_item(
+            tools_sub,
+            ID_MENU_SNIPPET_PICKER,
+            "স্নিপেট ও বাংলা তারিখ পিকার...\tCtrl+;",
+            false,
+            false,
+        );
+        add_group(hmenu, tools_sub, "টুলস ও রূপান্তরকারী (Tools)");
+
+        add_sep(hmenu);
+
+        // Quick 1-click Actions
+        if from_toolbar {
+            add_item(
+                hmenu,
+                ID_MENU_SEND_TRAY,
+                "টাস্কবারে পাঠান (Send to Tray)",
+                false,
+                false,
+            );
+        } else {
+            add_item(
+                hmenu,
+                ID_MENU_TOOLBAR,
+                "ফ্লোটিং বার দেখান/লুকান (Toggle Floating Bar)",
+                false,
+                false,
+            );
+        }
+        add_item(
+            hmenu,
+            ID_MENU_SETTINGS,
+            "কনফিগারেশন ও সেটিংস (Settings)...",
+            false,
+            false,
+        );
+
+        // Group 4: Help & Updates (collapsible hover submenu)
+        let help_sub = CreatePopupMenu();
+        add_item(
+            help_sub,
+            ID_MENU_CHANGELOG,
+            "নতুন পরিবর্তনসমূহ (What's New)",
+            false,
+            false,
+        );
+        add_item(
+            help_sub,
+            ID_MENU_UPDATE,
+            "আপডেট পরীক্ষা করুন (Check for Updates)...",
+            false,
+            false,
+        );
+        add_item(
+            help_sub,
+            ID_MENU_ABOUT,
+            "বর্ণমালা পরিচিতি (About Bornomala)",
+            false,
+            false,
+        );
+        add_item(
+            help_sub,
+            ID_MENU_GITHUB,
+            "সোর্স কোড ও ডকুমেন্টেশন (GitHub)",
+            false,
+            false,
+        );
+        add_group(hmenu, help_sub, "সহায়তা ও আপডেট (Help & Updates)");
+
+        add_sep(hmenu);
+        add_item(
+            hmenu,
+            ID_MENU_EXIT,
+            "সম্পূর্ণ প্রস্থান করুন (Exit Bornomala)",
+            false,
+            false,
+        );
+
+        let mut track_flags = TPM_LEFTALIGN | TPM_RIGHTBUTTON;
+        if bottom_align {
+            track_flags |= TPM_BOTTOMALIGN;
+        }
+
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(
+            hmenu,
+            track_flags,
+            screen_pt.x,
+            screen_pt.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        );
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(hmenu);
     }
 
     pub fn handle_menu_command(id: usize) {
@@ -347,6 +401,9 @@ impl SystemTray {
             }
             ID_MENU_TOOLBAR => {
                 FloatingToolbar::toggle_visibility();
+            }
+            ID_MENU_SEND_TRAY => {
+                super::minimize_toolbar_to_tray();
             }
             ID_MENU_CONVERTER => {
                 super::converter::ConverterWindow::open();

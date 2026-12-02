@@ -28,6 +28,14 @@ use tray::SystemTray;
 static mut MAIN_HWND: HWND = 0;
 static mut SYSTEM_TRAY: Option<SystemTray> = None;
 
+pub fn sync_tray_tooltip() {
+    unsafe {
+        if let Some(ref mut tray) = SYSTEM_TRAY {
+            tray.update_tooltip(FloatingToolbar::get_scheme());
+        }
+    }
+}
+
 pub fn notify_tray_balloon(title: &str, body: &str) {
     unsafe {
         if let Some(ref mut tray) = SYSTEM_TRAY {

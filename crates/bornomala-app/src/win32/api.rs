@@ -261,8 +261,11 @@ pub const MF_STRING: u32 = 0x00000000;
 pub const MF_GRAYED: u32 = 0x00000001;
 pub const MF_CHECKED: u32 = 0x00000008;
 pub const MF_UNCHECKED: u32 = 0x00000000;
+pub const MF_POPUP: u32 = 0x00000010;
 pub const MF_SEPARATOR: u32 = 0x00000800;
+pub const TPM_LEFTALIGN: u32 = 0x0000;
 pub const TPM_RIGHTBUTTON: u32 = 0x0002;
+pub const TPM_BOTTOMALIGN: u32 = 0x0020;
 
 // Clipboard
 pub const CF_TEXT: u32 = 1;
