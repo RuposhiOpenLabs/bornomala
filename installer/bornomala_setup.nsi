@@ -459,15 +459,24 @@ Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCor
   File "/oname=bornomala_icon_512.png" "../assets/branding/bornomala_icon_512.png"
   SetOutPath "$INSTDIR"
 
-  ; Register TSF InprocServer32 COM server system-wide (both 64-bit & 32-bit on x64 Windows)
+  ; Register TSF InprocServer32 COM server system-wide (64-bit regsvr32 + direct WOW6432Node COM registration)
   DetailPrint "রেজিস্ট্রি করা হচ্ছে TSF COM টেক্সট সার্ভিস..."
   ${If} ${RunningX64}
-    ${DisableX64FSRedirection}
-    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bornomala_tsf.dll"'
-    ${EnableX64FSRedirection}
-    ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s "$INSTDIR\bornomala_tsf_x86.dll"'
+    ${If} ${FileExists} "$WINDIR\Sysnative\regsvr32.exe"
+      ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s "$INSTDIR\bornomala_tsf.dll"'
+    ${Else}
+      ${DisableX64FSRedirection}
+      ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bornomala_tsf.dll"'
+      ${EnableX64FSRedirection}
+    ${EndIf}
+    ; Register 32-bit WOW64 COM server directly in registry without invoking SysWOW64\regsvr32.exe
+    SetRegView 32
+    WriteRegStr HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}" "" "Bornomala Bangla Text Service"
+    WriteRegStr HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}\InprocServer32" "" "$INSTDIR\bornomala_tsf_x86.dll"
+    WriteRegStr HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}\InprocServer32" "ThreadingModel" "Apartment"
+    SetRegView 64
   ${Else}
-    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bornomala_tsf_x86.dll"'
+    RegDLL "$INSTDIR\bornomala_tsf_x86.dll"
   ${EndIf}
 
   ; Mark one-time Changelog screen if upgrading from a previous version
@@ -595,12 +604,20 @@ Section "Uninstall"
 
   DetailPrint "TSF টেক্সট সার্ভিস আনরেজিস্টার করা হচ্ছে..."
   ${If} ${RunningX64}
-    ${DisableX64FSRedirection}
-    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf.dll"'
-    ${EnableX64FSRedirection}
-    ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf_x86.dll"'
+    ${If} ${FileExists} "$WINDIR\Sysnative\regsvr32.exe"
+      ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf.dll"'
+    ${Else}
+      ${DisableX64FSRedirection}
+      ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf.dll"'
+      ${EnableX64FSRedirection}
+    ${EndIf}
+    DeleteRegKey HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}"
+    SetRegView 32
+    DeleteRegKey HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}"
+    SetRegView 64
   ${Else}
-    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf_x86.dll"'
+    UnRegDLL "$INSTDIR\bornomala_tsf_x86.dll"
+    DeleteRegKey HKLM "Software\Classes\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}"
   ${EndIf}
 
   ; Remove Auto-Startup registry
