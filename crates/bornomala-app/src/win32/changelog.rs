@@ -60,13 +60,15 @@ impl ChangelogWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(changelog_wnd_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             wc.hbrBackground = CreateSolidBrush(theme.bg);
             wc.lpszClassName = class_name.as_ptr();
             RegisterClassExW(&wc);
 
-            let width = 660;
-            let height = 560;
+            let width = 644;
+            let height = 530;
             let sw = GetSystemMetrics(SM_CXSCREEN);
             let sh = GetSystemMetrics(SM_CYSCREEN);
             let x = (sw - width) / 2;
@@ -80,7 +82,7 @@ impl ChangelogWindow {
                 WS_EX_TOPMOST,
                 class_name.as_ptr(),
                 to_wide(&title).as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 width,
@@ -91,7 +93,7 @@ impl ChangelogWindow {
                 std::ptr::null_mut(),
             );
             CHANGELOG_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -169,6 +171,10 @@ unsafe extern "system" fn changelog_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 70, true) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -237,54 +243,81 @@ unsafe extern "system" fn changelog_wnd_proc(
 
             let mut rc: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut rc);
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+
+            let mem_dc = CreateCompatibleDC(hdc);
+            let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+            let old_bmp = SelectObject(mem_dc, mem_bmp);
+
             let bg = CreateSolidBrush(th.bg);
-            FillRect(hdc, &rc, bg);
+            FillRect(mem_dc, &rc, bg);
             DeleteObject(bg);
 
             let hdr = CreateSolidBrush(th.header_bg);
             let hrc = RECT {
                 left: 0,
                 top: 0,
-                right: rc.right,
+                right: w,
                 bottom: 70,
             };
-            FillRect(hdc, &hrc, hdr);
+            FillRect(mem_dc, &hrc, hdr);
             DeleteObject(hdr);
 
-            SetBkMode(hdc, TRANSPARENT);
-            let f_t = WinTheme::create_nirmala_font(-19, FW_BOLD);
-            let f_s = WinTheme::create_nirmala_font(-13, FW_NORMAL);
-            let old = SelectObject(hdc, f_t);
-            SetTextColor(hdc, th.header_text);
+            let mut text_left = 18;
+            let icon = WinTheme::app_icon_small();
+            if icon != 0 {
+                DrawIconEx(mem_dc, 14, 14, icon, 24, 24, 0, 0, DI_NORMAL);
+                text_left = 46;
+            }
+
+            SetBkMode(mem_dc, TRANSPARENT);
+            let f_t = WinTheme::create_nirmala_font(-18, FW_BOLD);
+            let f_s = WinTheme::create_nirmala_font(-12, FW_NORMAL);
+            let old = SelectObject(mem_dc, f_t);
+            SetTextColor(mem_dc, th.header_text);
 
             let title = format!("✨ বর্ণমালা v{} — নতুন যা যুক্ত হয়েছে", env!("CARGO_PKG_VERSION"));
             let mut t_rc = RECT {
-                left: 20,
+                left: text_left,
                 top: 12,
-                right: rc.right - 20,
+                right: w - 96,
                 bottom: 40,
             };
-            DrawTextW(hdc, to_wide(&title).as_ptr(), -1, &mut t_rc, DT_LEFT | DT_SINGLELINE);
+            DrawTextW(
+                mem_dc,
+                to_wide(&title).as_ptr(),
+                -1,
+                &mut t_rc,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
 
-            SelectObject(hdc, f_s);
-            SetTextColor(hdc, rgb(245, 210, 80));
+            SelectObject(mem_dc, f_s);
+            SetTextColor(mem_dc, rgb(245, 210, 80));
             let mut s_rc = RECT {
-                left: 20,
+                left: text_left,
                 top: 42,
-                right: rc.right - 20,
+                right: w - 96,
                 bottom: 64,
             };
             DrawTextW(
-                hdc,
+                mem_dc,
                 to_wide("আপডেট সম্পন্ন হয়েছে — নিচে নতুন ফিচার, সমাধান ও পরিবর্তনের তালিকা দেখুন").as_ptr(),
                 -1,
                 &mut s_rc,
-                DT_LEFT | DT_SINGLELINE,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
 
-            SelectObject(hdc, old);
+            SelectObject(mem_dc, old);
             DeleteObject(f_t);
             DeleteObject(f_s);
+
+            WinTheme::draw_chrome_buttons(mem_dc, hwnd, w, true, &th);
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
+            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
+            DeleteObject(mem_bmp);
+            DeleteDC(mem_dc);
             EndPaint(hwnd, &ps);
             0
         }

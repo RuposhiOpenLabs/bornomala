@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-pub const CONV_WIDTH: i32 = 840;
-pub const CONV_HEIGHT: i32 = 720;
+pub const CONV_WIDTH: i32 = 824;
+pub const CONV_HEIGHT: i32 = 686;
 
 const WM_BATCH_PROGRESS: u32 = WM_USER + 450;
 const WM_BATCH_DONE: u32 = WM_USER + 451;
@@ -199,6 +199,8 @@ impl ConverterWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(converter_wnd_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             BRUSH_BG = CreateSolidBrush(th.bg);
             BRUSH_WHITE = CreateSolidBrush(th.surface);
@@ -315,7 +317,7 @@ impl ConverterWindow {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 CONV_WIDTH,
@@ -327,7 +329,7 @@ impl ConverterWindow {
             );
 
             CONVERTER_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -340,6 +342,10 @@ unsafe extern "system" fn converter_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 68, true) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -1187,7 +1193,7 @@ unsafe extern "system" fn converter_wnd_proc(
             let mut title_rc = RECT {
                 left: 80,
                 top: 12,
-                right: w - 20,
+                right: w - 96,
                 bottom: 36,
             };
             DrawTextW(
@@ -1195,7 +1201,7 @@ unsafe extern "system" fn converter_wnd_proc(
                 title_txt.as_ptr(),
                 -1,
                 &mut title_rc,
-                DT_LEFT | DT_SINGLELINE,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
 
             SetTextColor(mem_dc, color_gold);
@@ -1204,7 +1210,7 @@ unsafe extern "system" fn converter_wnd_proc(
             let mut sub_rc = RECT {
                 left: 80,
                 top: 38,
-                right: w - 20,
+                right: w - 96,
                 bottom: 58,
             };
             DrawTextW(
@@ -1212,7 +1218,7 @@ unsafe extern "system" fn converter_wnd_proc(
                 sub_txt.as_ptr(),
                 -1,
                 &mut sub_rc,
-                DT_LEFT | DT_SINGLELINE,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
 
             // 4. Subtle line separator above status bar
@@ -1222,6 +1228,9 @@ unsafe extern "system" fn converter_wnd_proc(
             LineTo(mem_dc, w - 20, 634);
             SelectObject(mem_dc, old_lp);
             DeleteObject(line_pen);
+
+            WinTheme::draw_chrome_buttons(mem_dc, hwnd, w, true, &th);
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
 
             // Copy to screen DC
             BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);

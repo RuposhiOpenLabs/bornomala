@@ -18,6 +18,7 @@ use std::time::Instant;
 use bornomala_update::{IntegrityVerifier, UpdateCandidate, UpdateChecker, UpdatePreferences};
 
 use super::api::*;
+use super::theme::WinTheme;
 
 static SHOWN_THIS_SESSION: AtomicBool = AtomicBool::new(false);
 static PENDING_CANDIDATE: Mutex<Option<UpdateCandidate>> = Mutex::new(None);
@@ -337,6 +338,8 @@ impl UpdatePromptWindow {
         wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
         wc.lpfnWndProc = Some(prompt_wnd_proc);
         wc.hInstance = hinst;
+        wc.hIcon = WinTheme::app_icon_large();
+        wc.hIconSm = WinTheme::app_icon_small();
         wc.lpszClassName = class_name.as_ptr();
         wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220)); // Parchment #fbf3dc
         wc.hCursor = LoadCursorW(0, 32512 as *const u16); // IDC_ARROW
@@ -354,7 +357,7 @@ impl UpdatePromptWindow {
             WS_EX_TOPMOST,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_POPUP | WS_VISIBLE | WS_BORDER,
+            WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
             x,
             y,
             width,
@@ -366,6 +369,7 @@ impl UpdatePromptWindow {
         );
 
         PROMPT_HWND = hwnd;
+        WinTheme::apply_custom_chrome(hwnd);
 
         // Create Buttons
         let btn_font = CreateFontW(
@@ -461,62 +465,33 @@ unsafe extern "system" fn prompt_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    match msg {
-        WM_LBUTTONDOWN => {
-            ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
-            0
-        }
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 58, false) {
+        return res;
+    }
 
+    match msg {
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
-            // 1. Header Banner (Bornomala Green #066a4a)
-            let header_brush = CreateSolidBrush(rgb(6, 106, 74));
-            let header_rect = RECT {
-                left: 0,
-                top: 0,
-                right: 480,
-                bottom: 58,
-            };
-            FillRect(hdc, &header_rect, header_brush);
-            DeleteObject(header_brush);
-
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, rgb(254, 247, 222)); // Cream text
-
-            let header_font = CreateFontW(
-                -17,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            let old_font = SelectObject(hdc, header_font);
-            let mut h_text_rect = RECT {
-                left: 20,
-                top: 16,
-                right: 460,
-                bottom: 50,
-            };
-            let title_text = to_wide("বর্ণমালার নতুন সংস্করণ প্রকাশিত হয়েছে!");
-            DrawTextW(
+            // 1. Custom Header Banner with Icon & Close Chrome
+            WinTheme::draw_custom_titlebar(
                 hdc,
-                title_text.as_ptr(),
-                -1,
-                &mut h_text_rect,
-                DT_LEFT | DT_SINGLELINE,
+                hwnd,
+                w,
+                58,
+                "বর্ণমালার নতুন সংস্করণ প্রকাশিত হয়েছে!",
+                true,
+                false,
+                &th,
             );
+            let old_font = SelectObject(hdc, GetStockObject(17)); // preserve restore handle cleanly
+            SetBkMode(hdc, TRANSPARENT);
 
             // 2. Body Text
             let info_clone = PROMPT_INFO.lock().ok().and_then(|c| c.clone());
@@ -594,7 +569,7 @@ unsafe extern "system" fn prompt_wnd_proc(
             }
 
             SelectObject(hdc, old_font);
-            DeleteObject(header_font);
+            WinTheme::draw_window_border(hdc, w, h, &th);
             EndPaint(hwnd, &ps);
             0
         }
@@ -712,6 +687,8 @@ impl DownloaderWindow {
         wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
         wc.lpfnWndProc = Some(dl_wnd_proc);
         wc.hInstance = hinst;
+        wc.hIcon = WinTheme::app_icon_large();
+        wc.hIconSm = WinTheme::app_icon_small();
         wc.lpszClassName = class_name.as_ptr();
         wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220));
         wc.hCursor = LoadCursorW(0, 32512 as *const u16);
@@ -720,7 +697,7 @@ impl DownloaderWindow {
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
         let width = 480;
-        let height = 220;
+        let height = 228;
         let x = (screen_w - width) / 2;
         let y = (screen_h - height) / 2;
 
@@ -729,7 +706,7 @@ impl DownloaderWindow {
             WS_EX_TOPMOST,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_POPUP | WS_VISIBLE | WS_BORDER,
+            WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
             x,
             y,
             width,
@@ -741,6 +718,7 @@ impl DownloaderWindow {
         );
 
         DL_HWND = hwnd;
+        WinTheme::apply_custom_chrome(hwnd);
 
         let cancel_btn = CreateWindowExW(
             0,
@@ -748,7 +726,7 @@ impl DownloaderWindow {
             to_wide("বাতিল (Cancel)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
             340,
-            165,
+            172,
             110,
             34,
             hwnd,
@@ -881,16 +859,15 @@ unsafe extern "system" fn dl_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    match msg {
-        WM_LBUTTONDOWN => {
-            ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
-            0
-        }
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 38, false) {
+        return res;
+    }
 
+    match msg {
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
 
             // Double buffering
             let mut client_rc: RECT = std::mem::zeroed();
@@ -907,47 +884,25 @@ unsafe extern "system" fn dl_wnd_proc(
             FillRect(mem_dc, &client_rc, bg_brush);
             DeleteObject(bg_brush);
 
-            SetBkMode(mem_dc, TRANSPARENT);
-
-            // Title
-            let title_font = CreateFontW(
-                -16,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            let old_font = SelectObject(mem_dc, title_font);
-            SetTextColor(mem_dc, rgb(6, 106, 74));
-            let mut t_rect = RECT {
-                left: 24,
-                top: 18,
-                right: 456,
-                bottom: 44,
-            };
-            DrawTextW(
+            WinTheme::draw_custom_titlebar(
                 mem_dc,
-                to_wide("বর্ণমালা আপডেট ডাউনলোড হচ্ছে...").as_ptr(),
-                -1,
-                &mut t_rect,
-                DT_LEFT | DT_SINGLELINE,
+                hwnd,
+                w,
+                38,
+                "বর্ণমালা আপডেট ডাউনলোড হচ্ছে...",
+                true,
+                false,
+                &th,
             );
+            SetBkMode(mem_dc, TRANSPARENT);
+            let old_font = SelectObject(mem_dc, GetStockObject(17));
 
             // Progress Bar Track
             let track_brush = CreateSolidBrush(rgb(230, 220, 195));
             let border_pen = CreatePen(PS_SOLID, 1, rgb(6, 106, 74));
             let old_pen = SelectObject(mem_dc, border_pen);
             let old_track_brush = SelectObject(mem_dc, track_brush);
-            RoundRect(mem_dc, 24, 60, 456, 84, 10, 10);
+            RoundRect(mem_dc, 24, 62, 456, 86, 10, 10);
 
             // Progress Bar Fill
             let pct = DL_PROGRESS_PCT.load(Ordering::Relaxed).min(100);
@@ -955,7 +910,7 @@ unsafe extern "system" fn dl_wnd_proc(
             if fill_width > 0 {
                 let fill_brush = CreateSolidBrush(rgb(6, 106, 74));
                 SelectObject(mem_dc, fill_brush);
-                RoundRect(mem_dc, 24, 60, 24 + fill_width, 84, 10, 10);
+                RoundRect(mem_dc, 24, 62, 24 + fill_width, 86, 10, 10);
                 DeleteObject(fill_brush);
             }
 
@@ -1044,12 +999,12 @@ unsafe extern "system" fn dl_wnd_proc(
                 DT_LEFT | DT_SINGLELINE,
             );
 
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
             // Copy to screen DC
             BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, 0x00CC0020);
 
             SelectObject(mem_dc, old_font);
             SelectObject(mem_dc, old_bmp);
-            DeleteObject(title_font);
             DeleteObject(stats_font);
             DeleteObject(mem_bmp);
             DeleteDC(mem_dc);
@@ -1185,6 +1140,8 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(wizard_wnd_proc);
     wc.hInstance = hinst;
+    wc.hIcon = WinTheme::app_icon_large();
+    wc.hIconSm = WinTheme::app_icon_small();
     wc.lpszClassName = class_name.as_ptr();
     wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220));
     wc.hCursor = LoadCursorW(0, 32512 as *const u16);
@@ -1193,7 +1150,7 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
     let screen_w = GetSystemMetrics(SM_CXSCREEN);
     let screen_h = GetSystemMetrics(SM_CYSCREEN);
     let width = 500;
-    let height = 280;
+    let height = 270;
     let x = (screen_w - width) / 2;
     let y = (screen_h - height) / 2;
 
@@ -1202,7 +1159,7 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
         0,
         class_name.as_ptr(),
         title.as_ptr(),
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
         x,
         y,
         width,
@@ -1214,6 +1171,7 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
     );
 
     WIZARD_HWND = hwnd;
+    WinTheme::apply_custom_chrome(hwnd);
 
     let btn_font = CreateFontW(
         -14,
@@ -1282,55 +1240,32 @@ unsafe extern "system" fn wizard_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 64, true) {
+        return res;
+    }
+
     match msg {
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
-            // Header Banner
-            let header_brush = CreateSolidBrush(rgb(6, 106, 74));
-            let header_rect = RECT {
-                left: 0,
-                top: 0,
-                right: 500,
-                bottom: 64,
-            };
-            FillRect(hdc, &header_rect, header_brush);
-            DeleteObject(header_brush);
-
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, rgb(254, 247, 222));
-
-            let h_font = CreateFontW(
-                -18,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            let old_font = SelectObject(hdc, h_font);
-            let mut ht_rect = RECT {
-                left: 24,
-                top: 18,
-                right: 480,
-                bottom: 50,
-            };
-            DrawTextW(
+            WinTheme::draw_custom_titlebar(
                 hdc,
-                to_wide("বর্ণমালা আপডেট করতে প্রস্তুত (Ready to Update)").as_ptr(),
-                -1,
-                &mut ht_rect,
-                DT_LEFT | DT_SINGLELINE,
+                hwnd,
+                w,
+                64,
+                "বর্ণমালা আপডেট করতে প্রস্তুত (Ready to Update)",
+                true,
+                true,
+                &th,
             );
+            let old_font = SelectObject(hdc, GetStockObject(17));
+            SetBkMode(hdc, TRANSPARENT);
 
             // Body Area
             SetTextColor(hdc, rgb(6, 106, 74));
@@ -1412,9 +1347,9 @@ unsafe extern "system" fn wizard_wnd_proc(
             );
 
             SelectObject(hdc, old_font);
-            DeleteObject(h_font);
             DeleteObject(b_font);
             DeleteObject(note_font);
+            WinTheme::draw_window_border(hdc, w, h, &th);
 
             EndPaint(hwnd, &ps);
             0

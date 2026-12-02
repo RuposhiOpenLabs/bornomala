@@ -43,13 +43,15 @@ impl SnippetPickerWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(snippet_wnd_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             wc.hbrBackground = CreateSolidBrush(theme.bg);
             wc.lpszClassName = class_name.as_ptr();
             RegisterClassExW(&wc);
 
-            let width = 440;
-            let height = 370;
+            let width = 424;
+            let height = 382;
             let anchor = get_caret_anchor_point();
             let hmon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
             let mut mi: MONITORINFO = std::mem::zeroed();
@@ -70,7 +72,7 @@ impl SnippetPickerWindow {
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 class_name.as_ptr(),
                 to_wide("⚡ স্নিপেট ও বাংলা তারিখ পিকার (Snippet Picker)").as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 width,
@@ -82,7 +84,7 @@ impl SnippetPickerWindow {
             );
 
             PICKER_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             set_focus_safe(GetDlgItem(hwnd, IDC_SEARCH_EDIT as i32));
@@ -191,6 +193,10 @@ unsafe extern "system" fn snippet_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 38, false) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -203,7 +209,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("খুঁজুন (যেমন ;date, ;gov, ;sub):").as_ptr(),
                 WS_CHILD | WS_VISIBLE,
                 14,
-                12,
+                46,
                 396,
                 20,
                 hwnd,
@@ -219,7 +225,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 std::ptr::null(),
                 WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
                 14,
-                36,
+                70,
                 396,
                 28,
                 hwnd,
@@ -235,7 +241,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 std::ptr::null(),
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
                 14,
-                72,
+                106,
                 396,
                 168,
                 hwnd,
@@ -251,7 +257,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 std::ptr::null(),
                 WS_CHILD | WS_VISIBLE,
                 14,
-                246,
+                280,
                 396,
                 38,
                 hwnd,
@@ -267,7 +273,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("✔ সন্নিবেশ করুন (Insert)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                 14,
-                292,
+                326,
                 168,
                 34,
                 hwnd,
@@ -283,7 +289,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("📋 কপি করুন").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 190,
-                292,
+                326,
                 114,
                 34,
                 hwnd,
@@ -299,7 +305,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("বন্ধ (Esc)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 312,
-                292,
+                326,
                 98,
                 34,
                 hwnd,
@@ -310,6 +316,43 @@ unsafe extern "system" fn snippet_wnd_proc(
             SendMessageW(btn_close, WM_SETFONT, f_bold, 1);
 
             refresh_list_filter(hwnd, "");
+            0
+        }
+
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
+            let mut crc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut crc);
+            let w = crc.right - crc.left;
+            let h = crc.bottom - crc.top;
+
+            let mem_dc = CreateCompatibleDC(hdc);
+            let mem_bm = CreateCompatibleBitmap(hdc, w, h);
+            let old_bm = SelectObject(mem_dc, mem_bm);
+
+            let bg_brush = CreateSolidBrush(th.bg);
+            FillRect(mem_dc, &crc, bg_brush);
+            DeleteObject(bg_brush);
+
+            WinTheme::draw_custom_titlebar(
+                mem_dc,
+                hwnd,
+                w,
+                38,
+                "দ্রুত স্নিপেট ও বাংলা তারিখ (Ctrl+;)",
+                true,
+                false,
+                &th,
+            );
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
+
+            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
+            EndPaint(hwnd, &ps);
             0
         }
 

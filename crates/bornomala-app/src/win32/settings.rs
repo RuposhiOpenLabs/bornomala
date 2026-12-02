@@ -93,6 +93,8 @@ impl SettingsWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(settings_wnd_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             wc.hbrBackground = CreateSolidBrush(th.bg);
             wc.lpszClassName = class_name.as_ptr();
@@ -101,7 +103,7 @@ impl SettingsWindow {
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
             let width = 690;
-            let height = 600;
+            let height = 568;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
 
@@ -110,7 +112,7 @@ impl SettingsWindow {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 width,
@@ -122,7 +124,7 @@ impl SettingsWindow {
             );
 
             SETTINGS_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -463,6 +465,10 @@ unsafe extern "system" fn settings_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 54, true) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -934,24 +940,18 @@ unsafe extern "system" fn settings_wnd_proc(
             FillRect(mem_dc, &rc, bg_brush);
             DeleteObject(bg_brush);
 
-            // Header bar
-            let hdr_brush = CreateSolidBrush(th.header_bg);
-            let h_rc = RECT { left: 0, top: 0, right: w, bottom: 54 };
-            FillRect(mem_dc, &h_rc, hdr_brush);
-            DeleteObject(hdr_brush);
-
-            SetBkMode(mem_dc, TRANSPARENT);
-            let f_hdr = WinTheme::create_nirmala_font(-17, FW_BOLD);
-            let old_f = SelectObject(mem_dc, f_hdr);
-            SetTextColor(mem_dc, th.header_text);
-            let mut t_rc = RECT { left: 20, top: 10, right: w - 20, bottom: 44 };
-            DrawTextW(
+            // Custom header bar with Bornomala icon + Minimize/Close chrome
+            WinTheme::draw_custom_titlebar(
                 mem_dc,
-                to_wide("⚙ বর্ণমালা কনফিগারেশন ও সেটিংস").as_ptr(),
-                -1,
-                &mut t_rc,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                hwnd,
+                w,
+                54,
+                "বর্ণমালা কনফিগারেশন ও সেটিংস (Bornomala Settings)",
+                true,
+                true,
+                &th,
             );
+            SetBkMode(mem_dc, TRANSPARENT);
 
             // Content card border
             let border_pen = CreatePen(PS_SOLID, 1, th.border);
@@ -1022,9 +1022,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 DeleteObject(preview_font);
             }
 
-            SelectObject(mem_dc, old_f);
-            DeleteObject(f_hdr);
-
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
             BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bmp);
             DeleteObject(mem_bmp);

@@ -165,7 +165,12 @@ pub const HTCAPTION: isize = 2;
 pub const SW_HIDE: i32 = 0;
 pub const SW_SHOWNORMAL: i32 = 1;
 pub const SW_SHOW: i32 = 5;
+pub const SW_MINIMIZE: i32 = 6;
 pub const SW_RESTORE: i32 = 9;
+
+pub const IMAGE_ICON: u32 = 1;
+pub const LR_SHARED: u32 = 0x00008000;
+pub const DI_NORMAL: u32 = 0x0003;
 
 // System Metrics & SPI
 pub const SM_CXSCREEN: i32 = 0;
@@ -562,6 +567,26 @@ extern "system" {
     pub fn DestroyIcon(hIcon: HICON) -> BOOL;
     pub fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
     pub fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+    pub fn LoadImageW(
+        hInst: HINSTANCE,
+        name: *const u16,
+        type_: u32,
+        cx: i32,
+        cy: i32,
+        fuLoad: u32,
+    ) -> usize;
+    pub fn DrawIconEx(
+        hdc: HDC,
+        xLeft: i32,
+        yTop: i32,
+        hIcon: HICON,
+        cxWidth: i32,
+        cyWidth: i32,
+        istepIfAniCur: u32,
+        hbrFlickerFreeDraw: HBRUSH,
+        diFlags: u32,
+    ) -> BOOL;
+    pub fn ScreenToClient(hWnd: HWND, lpPoint: *mut POINT) -> BOOL;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     pub fn GetWindowTextW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
     pub fn GetWindowTextLengthW(hWnd: HWND) -> i32;

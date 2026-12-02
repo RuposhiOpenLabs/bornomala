@@ -211,13 +211,15 @@ impl LayoutViewerWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(layout_viewer_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             wc.hbrBackground = CreateSolidBrush(theme.bg);
             wc.lpszClassName = class_name.as_ptr();
             RegisterClassExW(&wc);
 
             let width = 768;
-            let height = 435;
+            let height = 408;
             let sw = GetSystemMetrics(SM_CXSCREEN);
             let sh = GetSystemMetrics(SM_CYSCREEN);
             let x = (sw - width) / 2;
@@ -228,7 +230,7 @@ impl LayoutViewerWindow {
                 WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 width,
@@ -239,7 +241,7 @@ impl LayoutViewerWindow {
                 std::ptr::null_mut(),
             );
             VIEWER_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOWNOACTIVATE());
         }
     }
@@ -265,6 +267,10 @@ unsafe extern "system" fn layout_viewer_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 44, true) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -396,44 +402,20 @@ unsafe extern "system" fn layout_viewer_proc(
             FillRect(mem_dc, &crc, bg_brush);
             DeleteObject(bg_brush);
 
-            // Header bar
-            let hdr_brush = CreateSolidBrush(th.header_bg);
-            let hdr_rc = RECT {
-                left: 0,
-                top: 0,
-                right: crc.right,
-                bottom: 44,
+            // Custom titlebar with Bornomala icon + Minimize/Close chrome
+            let shift = SHIFT_ACTIVE.load(Ordering::SeqCst);
+            let hdr_title = if shift {
+                "বর্ণমালা — ইন্টারঅ্যাক্টিভ কীবোর্ড লেআউট ভিউয়ার [Shift সক্রিয়]"
+            } else {
+                "বর্ণমালা — ইন্টারঅ্যাক্টিভ কীবোর্ড লেআউট ভিউয়ার [Normal]"
             };
-            FillRect(mem_dc, &hdr_rc, hdr_brush);
-            DeleteObject(hdr_brush);
+            WinTheme::draw_custom_titlebar(mem_dc, hwnd, crc.right, 44, hdr_title, true, true, &th);
 
             SetBkMode(mem_dc, TRANSPARENT);
-            let f_hdr = WinTheme::create_nirmala_font(-15, FW_BOLD);
             let f_eng = WinTheme::create_nirmala_font(-10, FW_NORMAL);
             let f_bn = WinTheme::create_nirmala_font(-16, FW_BOLD);
             let f_hint = WinTheme::create_nirmala_font(-11, FW_NORMAL);
-
-            let old_font = SelectObject(mem_dc, f_hdr);
-            SetTextColor(mem_dc, th.header_text);
-            let shift = SHIFT_ACTIVE.load(Ordering::SeqCst);
-            let hdr_title = if shift {
-                "⌨ ইন্টারঅ্যাক্টিভ কীবোর্ড লেআউট ভিউয়ার [Shift সক্রিয়]"
-            } else {
-                "⌨ ইন্টারঅ্যাক্টিভ কীবোর্ড লেআউট ভিউয়ার [Normal]"
-            };
-            let mut ht_rc = RECT {
-                left: 16,
-                top: 8,
-                right: crc.right - 16,
-                bottom: 38,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide(hdr_title).as_ptr(),
-                -1,
-                &mut ht_rc,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
+            let old_font = SelectObject(mem_dc, f_eng);
 
             // Draw keycaps
             let choice_idx = LAYOUT_CHOICE_IDX.load(Ordering::SeqCst);
@@ -513,11 +495,11 @@ unsafe extern "system" fn layout_viewer_proc(
             DeleteObject(key_bg);
             DeleteObject(vowel_bg);
             DeleteObject(border_pen);
-            DeleteObject(f_hdr);
             DeleteObject(f_eng);
             DeleteObject(f_bn);
             DeleteObject(f_hint);
 
+            WinTheme::draw_window_border(mem_dc, crc.right, crc.bottom, &th);
             BitBlt(hdc, 0, 0, crc.right, crc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
             DeleteObject(mem_bm);

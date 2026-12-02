@@ -33,6 +33,8 @@ impl AboutWindow {
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(about_wnd_proc);
             wc.hInstance = hinst;
+            wc.hIcon = WinTheme::app_icon_large();
+            wc.hIconSm = WinTheme::app_icon_small();
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
             wc.hbrBackground = CreateSolidBrush(th.bg);
             wc.lpszClassName = class_name.as_ptr();
@@ -42,7 +44,7 @@ impl AboutWindow {
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
             let width = 520;
-            let height = 440;
+            let height = 434;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
 
@@ -51,7 +53,7 @@ impl AboutWindow {
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
                 x,
                 y,
                 width,
@@ -63,7 +65,7 @@ impl AboutWindow {
             );
 
             ABOUT_HWND = hwnd;
-            WinTheme::apply_dwm_titlebar(hwnd);
+            WinTheme::apply_custom_chrome(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -76,6 +78,10 @@ unsafe extern "system" fn about_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(res) = WinTheme::handle_chrome_message(hwnd, msg, wparam, lparam, 74, true) {
+        return res;
+    }
+
     match msg {
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -238,7 +244,7 @@ unsafe extern "system" fn about_wnd_proc(
             let mut t_rect = RECT {
                 left: 82,
                 top: 15,
-                right: w - 20,
+                right: w - 96,
                 bottom: 42,
             };
             let title_str = format!("বর্ণমালা — Bornomala v{}", env!("CARGO_PKG_VERSION"));
@@ -247,7 +253,7 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide(&title_str).as_ptr(),
                 -1,
                 &mut t_rect,
-                DT_LEFT | DT_SINGLELINE,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
 
             let sub_font = CreateFontW(
@@ -270,7 +276,7 @@ unsafe extern "system" fn about_wnd_proc(
             let mut st_rect = RECT {
                 left: 82,
                 top: 42,
-                right: w - 20,
+                right: w - 96,
                 bottom: 64,
             };
             DrawTextW(
@@ -278,7 +284,7 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide("১০০% মুক্ত ও আধুনিক বাংলা টাইপিং স্যুট").as_ptr(),
                 -1,
                 &mut st_rect,
-                DT_LEFT | DT_SINGLELINE,
+                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
 
             // 2. Tagline Card (Rounded box with Crimson Red quote)
@@ -414,6 +420,9 @@ unsafe extern "system" fn about_wnd_proc(
                 300,
             );
             draw_detail("দ্বিমুখী রূপান্তর:", "ইউনিকোড ⇄ বিজয় এএনএসআই কনভার্টার", 328);
+
+            WinTheme::draw_chrome_buttons(mem_dc, hwnd, w, true, &th);
+            WinTheme::draw_window_border(mem_dc, w, h, &th);
 
             // Blit to screen
             BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, 0x00CC0020);
