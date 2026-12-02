@@ -14,7 +14,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Bornomala (বর্ণমালা)</DisplayName>
+    <DisplayName>Bornomala</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -33,7 +33,7 @@
       Executable="bornomala.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Bornomala (বর্ণমালা)"
+        DisplayName="Bornomala"
         Description="100% offline, open-source Bangla typing suite and bidirectional Unicode/Bijoy ANSI converter."
         BackgroundColor="#066A4A"
         Square150x150Logo="Assets\Square150x150Logo.png"
@@ -56,7 +56,7 @@
           <desktop:StartupTask
             TaskId="BornomalaStartupTask"
             Enabled="false"
-            DisplayName="Bornomala (বর্ণমালা)" />
+            DisplayName="Bornomala" />
         </desktop:Extension>
 
         <!--
