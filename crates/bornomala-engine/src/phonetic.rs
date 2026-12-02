@@ -18,6 +18,8 @@ pub struct PhoneticEngine {
     enable_aliases: bool,
     current_suggestions: Vec<String>,
     current_sources: Vec<SuggestionSource>,
+    last_commit_trace: Option<(String, String, usize)>,
+    pending_rejected: Option<(String, String)>,
 }
 
 impl Default for PhoneticEngine {
@@ -51,6 +53,8 @@ impl PhoneticEngine {
             enable_aliases: true,
             current_suggestions: Vec::new(),
             current_sources: Vec::new(),
+            last_commit_trace: None,
+            pending_rejected: None,
         }
     }
 
@@ -66,6 +70,8 @@ impl PhoneticEngine {
             enable_aliases: true,
             current_suggestions: Vec::new(),
             current_sources: Vec::new(),
+            last_commit_trace: None,
+            pending_rejected: None,
         }
     }
 
@@ -117,13 +123,49 @@ impl PhoneticEngine {
             if self.navigated_candidates {
                 let roman = self.core.input_buffer().to_string();
                 let chosen = self.current_suggestions[self.selected_candidate_idx].clone();
-                self.core.record_selection(&roman, &chosen);
+                self.record_commit(&roman, &chosen, true, 0);
             } else {
                 self.core
                     .set_last_committed_word(self.current_suggestions[0].clone());
+                self.last_commit_trace = None;
             }
         }
         self.reset_state();
+    }
+
+    fn record_commit(&mut self, roman: &str, chosen: &str, explicit: bool, trailing_len: usize) {
+        if let Some((rej_roman, rej_word)) = self.pending_rejected.take() {
+            if rej_word != chosen {
+                self.core.record_correction(&rej_roman, &rej_word);
+            }
+        }
+        self.core.record_smart_selection(roman, chosen, explicit);
+        let word_len = chosen.chars().count();
+        if word_len > 0 {
+            self.last_commit_trace = Some((
+                roman.to_string(),
+                chosen.to_string(),
+                word_len + trailing_len,
+            ));
+        }
+    }
+
+    pub fn set_smart_learning_enabled(&mut self, enabled: bool) {
+        self.core.set_smart_learning_enabled(enabled);
+    }
+
+    pub fn reload_memory_if_modified(&mut self) {
+        self.core.reload_memory_if_modified();
+    }
+
+    pub fn clear_learned_memory(&mut self) {
+        self.core.clear_learned_memory();
+        self.last_commit_trace = None;
+        self.pending_rejected = None;
+    }
+
+    pub fn learned_memory_stats(&self) -> (usize, usize) {
+        self.core.learned_memory_stats()
     }
 
     pub fn roman_buffer(&self) -> &str {
@@ -148,6 +190,10 @@ impl PhoneticEngine {
 
     pub fn transliterate(&self, input: &str) -> String {
         apply_digit_mode(&self.core.transliterate_classic(input), self.bangla_digits)
+    }
+
+    pub fn core(&self) -> &CorePhoneticEngine {
+        &self.core
     }
 
     pub fn core_mut(&mut self) -> &mut CorePhoneticEngine {
@@ -194,7 +240,7 @@ impl PhoneticEngine {
         let chosen = self.current_suggestions[idx].clone();
 
         let roman = self.core.input_buffer().to_string();
-        self.core.record_selection(&roman, &chosen);
+        self.record_commit(&roman, &chosen, true, 0);
 
         let edit = TextEdit::ReplaceLast {
             count: self.last_preview_char_count,
@@ -371,6 +417,13 @@ impl PhoneticEngine {
                     consumed: true,
                 };
             } else {
+                if let Some((roman, chosen, remaining)) = self.last_commit_trace.take() {
+                    if remaining > 1 {
+                        self.last_commit_trace = Some((roman, chosen, remaining - 1));
+                    } else {
+                        self.pending_rejected = Some((roman, chosen));
+                    }
+                }
                 return EngineAction::pass_through();
             }
         }
@@ -385,7 +438,7 @@ impl PhoneticEngine {
                 };
 
                 let roman = self.core.input_buffer().to_string();
-                self.core.record_selection(&roman, &chosen);
+                let explicit = self.navigated_candidates;
 
                 let trailing = if event.key_code == 0x20 {
                     " "
@@ -394,6 +447,7 @@ impl PhoneticEngine {
                 } else {
                     "\n"
                 };
+                self.record_commit(&roman, &chosen, explicit, trailing.chars().count());
 
                 let edit = TextEdit::ReplaceLast {
                     count: self.last_preview_char_count,
@@ -455,13 +509,14 @@ impl PhoneticEngine {
                     };
 
                     let roman = self.core.input_buffer().to_string();
-                    self.core.record_selection(&roman, &chosen);
+                    let explicit = self.navigated_candidates;
 
                     let punct_str = if c == '.' && !self.auto_dari {
                         ".".to_string()
                     } else {
                         self.transliterate(&c.to_string())
                     };
+                    self.record_commit(&roman, &chosen, explicit, punct_str.chars().count());
 
                     let edit = TextEdit::ReplaceLast {
                         count: self.last_preview_char_count,

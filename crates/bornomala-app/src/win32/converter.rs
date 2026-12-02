@@ -15,7 +15,9 @@ use bornomala_engine::doc_converter::{
     ConversionDirection, DocumentFormat,
 };
 use bornomala_engine::{
-    amount_to_bangla_words, amount_to_english_words, parse_numeric_amount, AppConfig,
+    amount_to_bangla_words, amount_to_english_words, compute_text_stats, convert_digits_smart,
+    number_to_bangla_words, number_to_english_words, parse_numeric_amount, AppConfig,
+    BornomalaEngine, InputScheme,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +49,10 @@ const IDC_BTN_COPY_A: usize = 204;
 const IDC_BTN_CLEAR: usize = 205;
 const IDC_LBL_U: usize = 206;
 const IDC_LBL_A: usize = 207;
+const IDC_BTN_BANGLISH: usize = 208;
+const IDC_BTN_DIGITS: usize = 209;
+const IDC_LBL_U_STATS: usize = 210;
+const IDC_LBL_A_STATS: usize = 211;
 
 // Document & Batch conversion IDs
 const IDC_DOC_SRC_LBL: usize = 401;
@@ -81,6 +87,7 @@ const IDC_KOTHAY_EN_LBL: usize = 511;
 const IDC_KOTHAY_EN_OUT: usize = 512;
 const IDC_KOTHAY_EN_COPY: usize = 513;
 const IDC_KOTHAY_HINT_LBL: usize = 514;
+const IDC_KOTHAY_CHK_CURRENCY: usize = 515;
 
 // Status Bar
 const IDC_LABEL_STATUS: usize = 301;
@@ -107,8 +114,12 @@ static mut BTN_A2U_HWND: HWND = 0;
 static mut BTN_COPY_U_HWND: HWND = 0;
 static mut BTN_COPY_A_HWND: HWND = 0;
 static mut BTN_CLEAR_HWND: HWND = 0;
+static mut BTN_BANGLISH_HWND: HWND = 0;
+static mut BTN_DIGITS_HWND: HWND = 0;
 static mut LBL_U_HWND: HWND = 0;
 static mut LBL_A_HWND: HWND = 0;
+static mut LBL_U_STATS_HWND: HWND = 0;
+static mut LBL_A_STATS_HWND: HWND = 0;
 
 // Doc HWNDs
 static mut DOC_SRC_LBL_HWND: HWND = 0;
@@ -143,6 +154,7 @@ static mut KOTHAY_EN_LBL_HWND: HWND = 0;
 static mut KOTHAY_EN_OUT_HWND: HWND = 0;
 static mut KOTHAY_EN_COPY_HWND: HWND = 0;
 static mut KOTHAY_HINT_LBL_HWND: HWND = 0;
+static mut KOTHAY_CHK_CURRENCY_HWND: HWND = 0;
 
 // Status HWND
 static mut STATUS_HWND: HWND = 0;
@@ -453,9 +465,9 @@ unsafe extern "system" fn converter_wnd_proc(
                     | ES_AUTOVSCROLL
                     | ES_WANTRETURN,
                 20,
-                148,
+                146,
                 784,
-                154,
+                136,
                 hwnd,
                 IDC_EDIT_UNICODE,
                 hinst,
@@ -464,15 +476,32 @@ unsafe extern "system" fn converter_wnd_proc(
             SendMessageW(edit_u, WM_SETFONT, FONT_TEXT_BOX as WPARAM, 1);
             EDIT_U_HWND = edit_u;
 
-            // Center Actions Row
+            let lbl_u_stats = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide("শব্দ: 0 • অক্ষর: 0 (ফাঁকা ছাড়া: 0) • বাক্য: 0").as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                20,
+                285,
+                784,
+                18,
+                hwnd,
+                IDC_LBL_U_STATS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(lbl_u_stats, WM_SETFONT, FONT_SUBTITLE as WPARAM, 1);
+            LBL_U_STATS_HWND = lbl_u_stats;
+
+            // Center Actions Row (5 compact tools across x=20..804)
             let btn_u2a = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("⬇ ইউনিকোড ➔ বিজয় ANSI").as_ptr(),
+                to_wide("⬇ ইউনিকোড ➔ ANSI").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                 20,
-                310,
-                230,
+                308,
+                175,
                 34,
                 hwnd,
                 IDC_BTN_U2A,
@@ -485,11 +514,11 @@ unsafe extern "system" fn converter_wnd_proc(
             let btn_a2u = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("⬆ বিজয় ANSI ➔ ইউনিকোড").as_ptr(),
+                to_wide("⬆ ANSI ➔ ইউনিকোড").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                260,
-                310,
-                230,
+                202,
+                308,
+                175,
                 34,
                 hwnd,
                 IDC_BTN_A2U,
@@ -499,14 +528,48 @@ unsafe extern "system" fn converter_wnd_proc(
             SendMessageW(btn_a2u, WM_SETFONT, FONT_BTN as WPARAM, 1);
             BTN_A2U_HWND = btn_a2u;
 
+            let btn_banglish = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("✨ Banglish ➔ বাংলা").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                384,
+                308,
+                165,
+                34,
+                hwnd,
+                IDC_BTN_BANGLISH,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_banglish, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            BTN_BANGLISH_HWND = btn_banglish;
+
+            let btn_digits = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("১২ ⇄ 12 সংখ্যা").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                556,
+                308,
+                128,
+                34,
+                hwnd,
+                IDC_BTN_DIGITS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_digits, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            BTN_DIGITS_HWND = btn_digits;
+
             let btn_clr = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("🗑 উভয় বক্স মুছুন (Clear All)").as_ptr(),
+                to_wide("🗑 সব মুছুন").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                584,
-                310,
-                220,
+                691,
+                308,
+                113,
                 34,
                 hwnd,
                 IDC_BTN_CLEAR,
@@ -566,7 +629,7 @@ unsafe extern "system" fn converter_wnd_proc(
                 20,
                 378,
                 784,
-                154,
+                136,
                 hwnd,
                 IDC_EDIT_ANSI,
                 hinst,
@@ -574,6 +637,23 @@ unsafe extern "system" fn converter_wnd_proc(
             );
             SendMessageW(edit_a, WM_SETFONT, FONT_TEXT_BOX as WPARAM, 1);
             EDIT_A_HWND = edit_a;
+
+            let lbl_a_stats = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide("শব্দ: 0 • অক্ষর: 0 (ফাঁকা ছাড়া: 0) • বাক্য: 0").as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                20,
+                517,
+                784,
+                18,
+                hwnd,
+                IDC_LBL_A_STATS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(lbl_a_stats, WM_SETFONT, FONT_SUBTITLE as WPARAM, 1);
+            LBL_A_STATS_HWND = lbl_a_stats;
 
             // -------------------------------------------------------------
             // TAB 2: DOCUMENT & FILE CONVERSION CONTROLS (Initially Hidden)
@@ -881,7 +961,7 @@ unsafe extern "system" fn converter_wnd_proc(
             let k_input = CreateWindowExW(
                 WS_EX_CLIENTEDGE,
                 edit_cls.as_ptr(),
-                to_wide("1250.50").as_ptr(),
+                to_wide("420").as_ptr(),
                 WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
                 20,
                 156,
@@ -931,9 +1011,26 @@ unsafe extern "system" fn converter_wnd_proc(
                 b
             };
             KOTHAY_PRESET1_HWND = mk_preset(20, "১,০০০", IDC_KOTHAY_PRESET_1);
-            KOTHAY_PRESET2_HWND = mk_preset(152, "৫০,০০০", IDC_KOTHAY_PRESET_2);
-            KOTHAY_PRESET3_HWND = mk_preset(284, "১,০০,০০,০০০", IDC_KOTHAY_PRESET_3);
-            KOTHAY_PRESET4_HWND = mk_preset(416, "১২,৩৪,৫৬৭.৭৫", IDC_KOTHAY_PRESET_4);
+            KOTHAY_PRESET2_HWND = mk_preset(150, "৫০,০০০", IDC_KOTHAY_PRESET_2);
+            KOTHAY_PRESET3_HWND = mk_preset(280, "420", IDC_KOTHAY_PRESET_3);
+            KOTHAY_PRESET4_HWND = mk_preset(410, "১২,৩৪,৫৬৭.৭৫", IDC_KOTHAY_PRESET_4);
+
+            let k_chk_curr = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("টাকা ও মাত্র যোগ করুন (Cheque)").as_ptr(),
+                WS_CHILD | BS_AUTOCHECKBOX,
+                548,
+                202,
+                256,
+                28,
+                hwnd,
+                IDC_KOTHAY_CHK_CURRENCY,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_chk_curr, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            KOTHAY_CHK_CURRENCY_HWND = k_chk_curr;
 
             let k_bn_lbl = CreateWindowExW(
                 0,
@@ -1039,8 +1136,11 @@ unsafe extern "system" fn converter_wnd_proc(
 
             let cfg_snap = AppConfig::load();
             let k_hint_txt = format!(
-                "💡 শর্টকাট টিপস: যেকোনো অ্যাপে (Word, Excel, Browser) সংখ্যা লিখে '{}' চেপে Enter দিন (যেমন: 1250{} + Enter), অথবা সংখ্যা সিলেক্ট করে {} চাপুন!",
-                cfg_snap.kothay_inline_trigger, cfg_snap.kothay_inline_trigger, cfg_snap.hotkey_kothay_inline
+                "💡 শর্টকাট টিপস: যেকোনো অ্যাপে 420{} বা ৪২০{} + Enter (অথবা {} চাপলে 420 ➔ Four Hundred Twenty এবং ৪২০ ➔ চারশত বিশ) | ক্যালকুলেটর: 125*8{} + Enter!",
+                cfg_snap.kothay_inline_trigger,
+                cfg_snap.kothay_inline_trigger,
+                cfg_snap.hotkey_kothay_inline,
+                cfg_snap.calculator_inline_trigger
             );
             let k_hint = CreateWindowExW(
                 0,
@@ -1059,6 +1159,7 @@ unsafe extern "system" fn converter_wnd_proc(
             SendMessageW(k_hint, WM_SETFONT, FONT_REGULAR as WPARAM, 1);
             KOTHAY_HINT_LBL_HWND = k_hint;
             update_kothay_preview();
+            update_text_stats();
 
             // -------------------------------------------------------------
             // BOTTOM STATUS BAR
@@ -1286,27 +1387,33 @@ unsafe extern "system" fn converter_wnd_proc(
                     }
                 }
 
-                IDC_KOTHAY_BTN_CONV => {
+                IDC_EDIT_UNICODE | IDC_EDIT_ANSI => {
+                    if code == EN_CHANGE {
+                        update_text_stats();
+                    }
+                }
+
+                IDC_KOTHAY_BTN_CONV | IDC_KOTHAY_CHK_CURRENCY => {
                     update_kothay_preview();
                 }
 
                 IDC_KOTHAY_PRESET_1 => {
-                    set_edit_text(KOTHAY_INPUT_HWND, "1000");
+                    set_edit_text(KOTHAY_INPUT_HWND, "১০০০");
                     update_kothay_preview();
                 }
 
                 IDC_KOTHAY_PRESET_2 => {
-                    set_edit_text(KOTHAY_INPUT_HWND, "50000");
+                    set_edit_text(KOTHAY_INPUT_HWND, "৫০০০০");
                     update_kothay_preview();
                 }
 
                 IDC_KOTHAY_PRESET_3 => {
-                    set_edit_text(KOTHAY_INPUT_HWND, "10000000");
+                    set_edit_text(KOTHAY_INPUT_HWND, "420");
                     update_kothay_preview();
                 }
 
                 IDC_KOTHAY_PRESET_4 => {
-                    set_edit_text(KOTHAY_INPUT_HWND, "1234567.75");
+                    set_edit_text(KOTHAY_INPUT_HWND, "১২৩৪৫৬৭.৭৫");
                     update_kothay_preview();
                 }
 
@@ -1333,6 +1440,7 @@ unsafe extern "system" fn converter_wnd_proc(
                     let conv = BanglaConverter::new();
                     let (ansi_result, _) = conv.unicode_to_ansi(&unicode_text);
                     set_edit_text(EDIT_A_HWND, &ansi_result);
+                    update_text_stats();
 
                     let status = format!(
                         "সফলভাবে ইউনিকোড থেকে বিজয় ANSI রূপান্তর সম্পন্ন ({} অক্ষর)।",
@@ -1346,12 +1454,40 @@ unsafe extern "system" fn converter_wnd_proc(
                     let conv = BanglaConverter::new();
                     let unicode_result = conv.ansi_to_unicode(&ansi_text);
                     set_edit_text(EDIT_U_HWND, &unicode_result);
+                    update_text_stats();
 
                     let status = format!(
                         "সফলভাবে বিজয় ANSI থেকে ইউনিকোড রূপান্তর সম্পন্ন ({} অক্ষর)।",
                         unicode_result.chars().count()
                     );
                     SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr());
+                }
+
+                IDC_BTN_BANGLISH => {
+                    let unicode_text = get_edit_text(EDIT_U_HWND);
+                    let cfg = AppConfig::load();
+                    let mut eng = BornomalaEngine::new(InputScheme::Phonetic);
+                    eng.apply_config(&cfg);
+                    let converted = eng.convert_banglish_to_bangla(&unicode_text);
+                    set_edit_text(EDIT_U_HWND, &converted);
+                    update_text_stats();
+
+                    let status = format!(
+                        "Banglish থেকে বাংলা ইউনিকোডে রূপান্তর সম্পন্ন ({} অক্ষর)।",
+                        converted.chars().count()
+                    );
+                    SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr());
+                }
+
+                IDC_BTN_DIGITS => {
+                    let unicode_text = get_edit_text(EDIT_U_HWND);
+                    let toggled = convert_digits_smart(&unicode_text);
+                    set_edit_text(EDIT_U_HWND, &toggled);
+                    update_text_stats();
+                    SetWindowTextW(
+                        STATUS_HWND,
+                        to_wide("সংখ্যার ধরন (০-৯ ⇄ 0-9) পরিবর্তন করা হয়েছে।").as_ptr(),
+                    );
                 }
 
                 IDC_BTN_COPY_U => {
@@ -1376,6 +1512,7 @@ unsafe extern "system" fn converter_wnd_proc(
                     let empty = to_wide("");
                     SetWindowTextW(EDIT_U_HWND, empty.as_ptr());
                     SetWindowTextW(EDIT_A_HWND, empty.as_ptr());
+                    update_text_stats();
                     SetWindowTextW(
                         STATUS_HWND,
                         to_wide("উভয় টেক্সট বক্স মুছে ফেলা হয়েছে।").as_ptr(),
@@ -1658,6 +1795,24 @@ unsafe extern "system" fn converter_wnd_proc(
     }
 }
 
+unsafe fn update_text_stats() {
+    let fmt = |text: &str| -> String {
+        let st = compute_text_stats(text);
+        format!(
+            "শব্দ: {}  •  অক্ষর: {} (ফাঁকা ছাড়া: {})  •  বাক্য: {}  •  লাইন: {}",
+            st.words, st.chars_with_spaces, st.chars_no_spaces, st.sentences, st.lines
+        )
+    };
+    if LBL_U_STATS_HWND != 0 && EDIT_U_HWND != 0 {
+        let u = get_edit_text(EDIT_U_HWND);
+        SetWindowTextW(LBL_U_STATS_HWND, to_wide(&fmt(&u)).as_ptr());
+    }
+    if LBL_A_STATS_HWND != 0 && EDIT_A_HWND != 0 {
+        let a = get_edit_text(EDIT_A_HWND);
+        SetWindowTextW(LBL_A_STATS_HWND, to_wide(&fmt(&a)).as_ptr());
+    }
+}
+
 unsafe fn update_kothay_preview() {
     if KOTHAY_INPUT_HWND == 0 {
         return;
@@ -1668,9 +1823,20 @@ unsafe fn update_kothay_preview() {
         set_edit_text(KOTHAY_EN_OUT_HWND, "");
         return;
     }
+    let use_currency = KOTHAY_CHK_CURRENCY_HWND != 0
+        && SendMessageW(KOTHAY_CHK_CURRENCY_HWND, BM_GETCHECK, 0, 0) == BST_CHECKED;
     if let Some(amount) = parse_numeric_amount(&raw) {
-        let bn = amount_to_bangla_words(amount);
-        let en = amount_to_english_words(amount);
+        let (bn, en) = if use_currency {
+            (
+                amount_to_bangla_words(amount),
+                amount_to_english_words(amount),
+            )
+        } else {
+            (
+                number_to_bangla_words(amount),
+                number_to_english_words(amount),
+            )
+        };
         set_edit_text(KOTHAY_BN_OUT_HWND, &bn);
         set_edit_text(KOTHAY_EN_OUT_HWND, &en);
         if STATUS_HWND != 0 && CURRENT_TAB == 2 {
@@ -1682,9 +1848,9 @@ unsafe fn update_kothay_preview() {
     } else {
         set_edit_text(
             KOTHAY_BN_OUT_HWND,
-            "দয়া করে একটি বৈধ সংখ্যা লিখুন (যেমন: 1250.50 বা ১২৫০.৫০)",
+            "দয়া করে একটি বৈধ সংখ্যা লিখুন (যেমন: 420 বা ৪২০ বা ১২৫০.৫০)",
         );
-        set_edit_text(KOTHAY_EN_OUT_HWND, "Please enter a valid numeric amount.");
+        set_edit_text(KOTHAY_EN_OUT_HWND, "Please enter a valid number.");
     }
 }
 
@@ -1699,12 +1865,16 @@ unsafe fn switch_tab(tab: usize) {
     ShowWindow(LBL_U_HWND, show_text);
     ShowWindow(BTN_COPY_U_HWND, show_text);
     ShowWindow(EDIT_U_HWND, show_text);
+    ShowWindow(LBL_U_STATS_HWND, show_text);
     ShowWindow(BTN_U2A_HWND, show_text);
     ShowWindow(BTN_A2U_HWND, show_text);
+    ShowWindow(BTN_BANGLISH_HWND, show_text);
+    ShowWindow(BTN_DIGITS_HWND, show_text);
     ShowWindow(BTN_CLEAR_HWND, show_text);
     ShowWindow(LBL_A_HWND, show_text);
     ShowWindow(BTN_COPY_A_HWND, show_text);
     ShowWindow(EDIT_A_HWND, show_text);
+    ShowWindow(LBL_A_STATS_HWND, show_text);
 
     // Doc & Batch controls
     ShowWindow(DOC_SRC_LBL_HWND, show_doc);
@@ -1732,6 +1902,7 @@ unsafe fn switch_tab(tab: usize) {
     ShowWindow(KOTHAY_PRESET2_HWND, show_kothay);
     ShowWindow(KOTHAY_PRESET3_HWND, show_kothay);
     ShowWindow(KOTHAY_PRESET4_HWND, show_kothay);
+    ShowWindow(KOTHAY_CHK_CURRENCY_HWND, show_kothay);
     ShowWindow(KOTHAY_BN_LBL_HWND, show_kothay);
     ShowWindow(KOTHAY_BN_OUT_HWND, show_kothay);
     ShowWindow(KOTHAY_BN_COPY_HWND, show_kothay);

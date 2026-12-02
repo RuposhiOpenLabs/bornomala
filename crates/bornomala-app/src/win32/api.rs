@@ -54,9 +54,11 @@ pub const WS_OVERLAPPEDWINDOW: u32 =
 // Extended Window Styles
 pub const WS_EX_TOOLWINDOW: u32 = 0x00000080;
 pub const WS_EX_TOPMOST: u32 = 0x00000008;
+pub const WS_EX_TRANSPARENT: u32 = 0x00000020;
 pub const WS_EX_NOACTIVATE: u32 = 0x08000000;
 pub const WS_EX_CLIENTEDGE: u32 = 0x00000200;
 pub const WS_EX_LAYERED: u32 = 0x00080000;
+pub const LWA_ALPHA: u32 = 0x00000002;
 
 // Edit, Button, ComboBox & ListBox Control Styles
 pub const ES_MULTILINE: u32 = 0x0004;
@@ -550,6 +552,12 @@ extern "system" {
         fWinIni: u32,
     ) -> BOOL;
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
+    pub fn SetLayeredWindowAttributes(
+        hwnd: HWND,
+        crKey: COLORREF,
+        bAlpha: u8,
+        dwFlags: u32,
+    ) -> BOOL;
     pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
     pub fn UpdateWindow(hWnd: HWND) -> BOOL;
     pub fn SetWindowPos(

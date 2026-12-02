@@ -141,6 +141,14 @@ mod win_impl {
                 };
                 Some(c)
             }
+            0x60..=0x69 if !shift && (GetKeyState(0x90) & 1) != 0 => {
+                Some((b'0' + (vk - 0x60) as u8) as char)
+            }
+            0x6A => Some('*'),
+            0x6B => Some('+'),
+            0x6D => Some('-'),
+            0x6E => Some('.'),
+            0x6F => Some('/'),
             0x20 => Some(' '),
             0x08 => Some('\x08'),
             0x0D => Some('\n'),
@@ -832,9 +840,16 @@ mod win_impl {
             let eaten = state.service.should_eat_key(&event);
 
             if !eaten {
-                // Keep layout chaining & inline triggers accurate when host moves caret or enters control keys
+                // Keep layout chaining & inline triggers accurate when host receives keys in PassThrough
                 if matches!(vk, 0x09 | 0x0D | 0x1B | 0x21..=0x28 | 0x2E) {
                     state.service.notify_host_navigation();
+                } else if state.service.active_scheme() == InputScheme::PassThrough
+                    && !event.ctrl
+                    && !event.alt
+                {
+                    if let Some(ch) = event.ch {
+                        state.service.record_passthrough_char(ch);
+                    }
                 }
             }
             *pf_eaten = if eaten { TRUE } else { FALSE };

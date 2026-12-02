@@ -63,6 +63,12 @@ impl BornomalaTextService {
         self.engine.notify_host_navigation();
     }
 
+    /// Records a PassThrough character into `host_tail_buffer` so inline Kothay/Calculator
+    /// triggers still detect sequences typed while TSF passes keys through directly.
+    pub fn record_passthrough_char(&mut self, ch: char) {
+        self.engine.record_host_tail_char(ch);
+    }
+
     /// Clear any active phonetic or chaining composition (e.g. focus loss or TSF termination).
     pub fn interrupt_composition(&mut self) {
         self.engine.interrupt_composition();

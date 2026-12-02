@@ -171,8 +171,11 @@ impl FloatingToolbar {
             InputScheme::Phonetic => 2,
             InputScheme::PassThrough => 3,
         };
-        CURRENT_SCHEME.store(code, Ordering::SeqCst);
+        let prev = CURRENT_SCHEME.swap(code, Ordering::SeqCst);
         super::hook::KeyboardHook::cancel_active_composition();
+        if prev != code {
+            super::osd::show_mode_toast(scheme);
+        }
         unsafe {
             if TOOLBAR_HWND != 0 {
                 InvalidateRect(TOOLBAR_HWND, std::ptr::null(), TRUE);

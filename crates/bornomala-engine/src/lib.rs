@@ -11,11 +11,14 @@ pub mod unicode_engine;
 pub use ansi_engine::AnsiClassicEngine;
 pub use config::{AppConfig, CustomRule};
 pub use conveniences::{
-    amount_to_bangla_words, amount_to_english_words, convert_digits,
-    detect_inline_kothay_trigger, get_preloaded_fonts, gregorian_to_bangla, parse_numeric_amount,
-    AppProfileManager, AutostartManager, BanglaDate, FontConflictAction, FontInstallScope,
-    PreloadedFont, SnippetEntry, StartupOptions, TextExpander, DEFAULT_SPLASH_DURATION_MS,
-    PRELOADED_FONTS, REGISTRY_RUN_KEY, REGISTRY_VALUE_NAME,
+    amount_to_bangla_words, amount_to_english_words, compute_text_stats, convert_digits,
+    convert_digits_smart, detect_inline_calculator_trigger, detect_inline_kothay_trigger,
+    detect_number_script, evaluate_arithmetic_expression, format_calculated_result,
+    get_preloaded_fonts, gregorian_to_bangla, number_to_bangla_words, number_to_english_words,
+    number_to_words_auto, parse_numeric_amount, AppProfileManager, AutostartManager, BanglaDate,
+    FontConflictAction, FontInstallScope, NumberScript, PreloadedFont, SnippetEntry,
+    StartupOptions, TextExpander, TextStats, DEFAULT_SPLASH_DURATION_MS, PRELOADED_FONTS,
+    REGISTRY_RUN_KEY, REGISTRY_VALUE_NAME,
 };
 pub use converter::BanglaConverter;
 pub use doc_converter::{
@@ -42,6 +45,8 @@ pub struct BornomalaEngine {
     buffer_history: String,
     host_tail_buffer: String,
     kothay_inline_trigger: String,
+    enable_inline_calculator: bool,
+    calculator_inline_trigger: String,
     bangla_digits: bool,
 }
 
@@ -64,6 +69,8 @@ impl BornomalaEngine {
             buffer_history: String::new(),
             host_tail_buffer: String::new(),
             kothay_inline_trigger: "===".to_string(),
+            enable_inline_calculator: true,
+            calculator_inline_trigger: "=".to_string(),
             bangla_digits: true,
         }
     }
@@ -164,6 +171,8 @@ impl BornomalaEngine {
     pub fn apply_config(&mut self, cfg: &AppConfig) {
         self.bangla_digits = cfg.bangla_digits;
         self.kothay_inline_trigger = cfg.kothay_inline_trigger.trim().to_string();
+        self.enable_inline_calculator = cfg.enable_inline_calculator;
+        self.calculator_inline_trigger = cfg.calculator_inline_trigger.trim().to_string();
 
         self.unicode_engine.set_bangla_digits(cfg.bangla_digits);
         self.unicode_engine.set_backspace_mode(if cfg.atomic_backspace {
@@ -182,6 +191,9 @@ impl BornomalaEngine {
             cfg.bangla_digits,
             cfg.enable_aliases,
         );
+        self.phonetic_engine
+            .set_smart_learning_enabled(cfg.enable_smart_learning);
+        self.phonetic_engine.reload_memory_if_modified();
         {
             let core_cfg = self.phonetic_engine.core_mut().config_mut();
             core_cfg.enable_aliases = cfg.enable_aliases;
@@ -393,30 +405,45 @@ impl BornomalaEngine {
             return action;
         }
 
-        // 1b. Inline Number-to-Kothay macro (`<number><trigger>` + Enter) across all modes
-        if event.is_down
-            && event.key_code == 0x0D
-            && !event.ctrl
-            && !event.alt
-            && !self.kothay_inline_trigger.is_empty()
-        {
-            if let Some((replace_count, words)) = detect_inline_kothay_trigger(
-                &self.host_tail_buffer,
-                &self.kothay_inline_trigger,
-                false,
-            ) {
-                self.reset_all_states();
-                let act = EngineAction {
-                    edits: vec![TextEdit::ReplaceLast {
-                        count: replace_count,
-                        text: words,
-                    }],
-                    composition: None,
-                    suggestions: Vec::new(),
-                    status_message: Some("সংখ্যা কথায় রূপান্তরিত হয়েছে".to_string()),
-                    consumed: true,
-                };
-                return act;
+        // 1b. Inline Number-to-Kothay macro (`420===` / `৪২০===` + Enter) & Calculator macro (`125*8=` + Enter) across all modes
+        if event.is_down && event.key_code == 0x0D && !event.ctrl && !event.alt {
+            if !self.kothay_inline_trigger.is_empty() {
+                if let Some((replace_count, words)) = detect_inline_kothay_trigger(
+                    &self.host_tail_buffer,
+                    &self.kothay_inline_trigger,
+                    None,
+                ) {
+                    self.reset_all_states();
+                    return EngineAction {
+                        edits: vec![TextEdit::ReplaceLast {
+                            count: replace_count,
+                            text: words,
+                        }],
+                        composition: None,
+                        suggestions: Vec::new(),
+                        status_message: Some("সংখ্যা কথায় রূপান্তরিত হয়েছে".to_string()),
+                        consumed: true,
+                    };
+                }
+            }
+
+            if self.enable_inline_calculator && !self.calculator_inline_trigger.is_empty() {
+                if let Some((replace_count, result)) = detect_inline_calculator_trigger(
+                    &self.host_tail_buffer,
+                    &self.calculator_inline_trigger,
+                ) {
+                    self.reset_all_states();
+                    return EngineAction {
+                        edits: vec![TextEdit::ReplaceLast {
+                            count: replace_count,
+                            text: result,
+                        }],
+                        composition: None,
+                        suggestions: Vec::new(),
+                        status_message: Some("গণনা সম্পন্ন হয়েছে".to_string()),
+                        consumed: true,
+                    };
+                }
             }
         }
 
@@ -505,6 +532,93 @@ impl BornomalaEngine {
         self.converter.ansi_to_unicode(text)
     }
 
+    /// Converts Romanized Banglish prose (e.g. `"ami banglay likhchi."`) to Bangla Unicode
+    /// word-by-word while preserving whitespace, URLs/emails, and punctuation.
+    pub fn convert_banglish_to_bangla(&self, text: &str) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let core = self.phonetic_engine.core();
+        let mut out = String::with_capacity(text.len() * 2);
+        let mut word_buf = String::new();
+
+        let flush_word = |buf: &mut String, dest: &mut String| {
+            if buf.is_empty() {
+                return;
+            }
+            let lower = buf.to_ascii_lowercase();
+            let skip = lower.contains("://")
+                || lower.starts_with("www.")
+                || buf.contains('@')
+                || !buf.chars().any(|c| c.is_ascii_alphabetic());
+            if skip {
+                dest.push_str(buf);
+            } else {
+                let cands = core.get_candidates_with_options(buf, true, true);
+                if let Some(best) = cands.into_iter().next() {
+                    dest.push_str(&best);
+                } else {
+                    dest.push_str(&self.phonetic_engine.transliterate(buf));
+                }
+            }
+            buf.clear();
+        };
+
+        for ch in text.chars() {
+            if ch.is_whitespace() {
+                flush_word(&mut word_buf, &mut out);
+                out.push(ch);
+            } else {
+                word_buf.push(ch);
+            }
+        }
+        flush_word(&mut word_buf, &mut out);
+        out
+    }
+
+    /// Returns true if the trailing host buffer ends with an incomplete inline Kothay or Calculator trigger
+    /// (allowing Win32 fallback line inspection when leading digits came from NumPad or prior edits).
+    pub fn host_tail_ends_with_inline_trigger(&self) -> bool {
+        (!self.kothay_inline_trigger.is_empty()
+            && self.host_tail_buffer.ends_with(&self.kothay_inline_trigger))
+            || (self.enable_inline_calculator
+                && !self.calculator_inline_trigger.is_empty()
+                && self
+                    .host_tail_buffer
+                    .ends_with(&self.calculator_inline_trigger))
+    }
+
+    /// Resolves any inline macro (`<number><kothay_trigger>` or `<expr><calc_trigger>`) against arbitrary text.
+    pub fn resolve_inline_macro_in_text(&self, text: &str) -> Option<(usize, String, &'static str)> {
+        if !self.kothay_inline_trigger.is_empty() {
+            if let Some((count, words)) =
+                detect_inline_kothay_trigger(text, &self.kothay_inline_trigger, None)
+            {
+                return Some((count, words, "Number -> Kothay"));
+            }
+        }
+        if self.enable_inline_calculator && !self.calculator_inline_trigger.is_empty() {
+            if let Some((count, res)) =
+                detect_inline_calculator_trigger(text, &self.calculator_inline_trigger)
+            {
+                return Some((count, res, "Calculator"));
+            }
+        }
+        None
+    }
+
+    /// Feeds a PassThrough character into `host_tail_buffer` (used when TSF leaves keys unhandled).
+    pub fn record_host_tail_char(&mut self, ch: char) {
+        if ch == '\x08' {
+            self.host_tail_buffer.pop();
+        } else if ch.is_control() {
+            self.host_tail_buffer.clear();
+        } else {
+            self.host_tail_buffer.push(ch);
+            Self::truncate_tail(&mut self.host_tail_buffer, 64, 48);
+        }
+    }
+
     /// Notify application switch. Only changes the active scheme when
     /// Per-App Automatic Mode Switching (`cfg.per_app_mode_switching`) is turned ON.
     pub fn on_application_focus(&mut self, app_name: &str) -> bool {
@@ -524,16 +638,8 @@ impl BornomalaEngine {
             return false;
         }
 
-        // Inline Number-to-Kothay macro works on Enter across all modes (including PassThrough).
-        if event.key_code == 0x0D
-            && !self.kothay_inline_trigger.is_empty()
-            && detect_inline_kothay_trigger(
-                &self.host_tail_buffer,
-                &self.kothay_inline_trigger,
-                false,
-            )
-            .is_some()
-        {
+        // Inline Number-to-Kothay or Calculator macro works on Enter across all modes (including PassThrough).
+        if event.key_code == 0x0D && self.resolve_inline_macro_in_text(&self.host_tail_buffer).is_some() {
             return true;
         }
 
@@ -599,18 +705,66 @@ mod phase1_tests {
         let cfg = AppConfig::default();
         engine.apply_config(&cfg);
 
-        for c in "1250===".chars() {
+        // English digits -> English plain words (no "Taka Only")
+        for c in "420===".chars() {
             engine.process_key(&KeyEvent::new_down(c as u32, Some(c), false, false, false));
         }
-        let enter = engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
-        assert!(enter.consumed);
+        let enter_en = engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
+        assert!(enter_en.consumed);
         assert_eq!(
-            enter.edits,
+            enter_en.edits,
             vec![TextEdit::ReplaceLast {
-                count: 7,
-                text: "এক হাজার দুই শত পঞ্চাশ টাকা মাত্র".to_string()
+                count: 6,
+                text: "Four Hundred Twenty".to_string()
             }]
         );
+
+        // Bengali digits -> Bangla plain words with joined শত (no "টাকা মাত্র")
+        for c in "৪২০===".chars() {
+            engine.process_key(&KeyEvent::new_down(c as u32, Some(c), false, false, false));
+        }
+        let enter_bn = engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
+        assert!(enter_bn.consumed);
+        assert_eq!(
+            enter_bn.edits,
+            vec![TextEdit::ReplaceLast {
+                count: 6,
+                text: "চারশত বিশ".to_string()
+            }]
+        );
+
+        // Inline calculator macro (English & Bangla digits)
+        for c in "125*8=".chars() {
+            engine.process_key(&KeyEvent::new_down(c as u32, Some(c), false, false, false));
+        }
+        let enter_calc_en =
+            engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
+        assert!(enter_calc_en.consumed);
+        assert_eq!(
+            enter_calc_en.edits,
+            vec![TextEdit::ReplaceLast {
+                count: 6,
+                text: "1000".to_string()
+            }]
+        );
+
+        for c in "৪২০+৮০=".chars() {
+            engine.process_key(&KeyEvent::new_down(c as u32, Some(c), false, false, false));
+        }
+        let enter_calc_bn =
+            engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
+        assert!(enter_calc_bn.consumed);
+        assert_eq!(
+            enter_calc_bn.edits,
+            vec![TextEdit::ReplaceLast {
+                count: 7,
+                text: "৫০০".to_string()
+            }]
+        );
+
+        // Banglish -> Bangla prose conversion
+        let bangla = engine.convert_banglish_to_bangla("ami banglay likhi.");
+        assert!(bangla.contains("আমি"), "got: {bangla}");
 
         // Check Probhat + English digit toggle
         let mut cfg2 = AppConfig::default();

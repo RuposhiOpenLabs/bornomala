@@ -1,4 +1,4 @@
-/// Converts numerical currency amounts into formal Bangla and English words.
+/// Converts numerical values into formal Bangla and English words.
 
 const BANGLA_ONES: &[&str] = &[
     "",
@@ -130,30 +130,125 @@ const ENGLISH_TENS: &[&str] = &[
     "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety",
 ];
 
-/// Converts an amount to official Bangla words with Taka and Paisa.
-pub fn amount_to_bangla_words(amount: f64) -> String {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberScript {
+    Bangla,
+    English,
+}
+
+/// Detects whether numeric input uses Bengali numerals (`০-৯`) or English ASCII digits (`0-9`).
+pub fn detect_number_script(input: &str) -> NumberScript {
+    if input.chars().any(|c| matches!(c, '০'..='৯')) {
+        NumberScript::Bangla
+    } else {
+        NumberScript::English
+    }
+}
+
+fn format_bangla_words_internal(amount: f64, include_currency: bool) -> String {
     if amount < 0.0 {
-        return format!("ঋণাত্মক {}", amount_to_bangla_words(-amount));
+        return format!(
+            "ঋণাত্মক {}",
+            format_bangla_words_internal(-amount, include_currency)
+        );
     }
 
-    let taka = amount.floor() as u64;
-    let paisa = ((amount - taka as f64) * 100.0).round() as u64;
+    let mut integer_part = amount.floor() as u64;
+    let mut paisa = ((amount - integer_part as f64) * 100.0).round() as u64;
+    if paisa >= 100 {
+        integer_part = integer_part.saturating_add(1);
+        paisa = 0;
+    }
 
+    let base = integer_to_bangla_words(integer_part);
     let mut parts = Vec::new();
-
-    if taka == 0 {
-        parts.push("শূন্য টাকা".to_string());
+    if include_currency {
+        parts.push(format!("{} টাকা", base));
     } else {
-        let taka_words = integer_to_bangla_words(taka);
-        parts.push(format!("{} টাকা", taka_words));
+        parts.push(base);
     }
 
     if paisa > 0 && paisa < 100 {
         let paisa_words = BANGLA_ONES[paisa as usize];
-        parts.push(format!("{} পয়সা", paisa_words));
+        if include_currency {
+            parts.push(format!("{} পয়সা", paisa_words));
+        } else {
+            parts.push(format!("এবং {} পয়সা", paisa_words));
+        }
     }
 
-    format!("{} মাত্র", parts.join(" "))
+    if include_currency {
+        format!("{} মাত্র", parts.join(" "))
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn format_english_words_internal(amount: f64, include_currency: bool) -> String {
+    if amount < 0.0 {
+        return format!(
+            "Minus {}",
+            format_english_words_internal(-amount, include_currency)
+        );
+    }
+
+    let mut integer_part = amount.floor() as u64;
+    let mut paisa = ((amount - integer_part as f64) * 100.0).round() as u64;
+    if paisa >= 100 {
+        integer_part = integer_part.saturating_add(1);
+        paisa = 0;
+    }
+
+    let base = integer_to_english_words(integer_part);
+    let mut parts = Vec::new();
+    if include_currency {
+        parts.push(format!("{} Taka", base));
+    } else {
+        parts.push(base);
+    }
+
+    if paisa > 0 && paisa < 100 {
+        let paisa_words = number_under_100_to_english(paisa);
+        parts.push(format!("and {} Paisa", paisa_words));
+    }
+
+    if include_currency {
+        format!("{} Only", parts.join(" "))
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// Converts a plain number into formal Bangla words (no "টাকা মাত্র"; uses পয়সা for decimals).
+pub fn number_to_bangla_words(amount: f64) -> String {
+    format_bangla_words_internal(amount, false)
+}
+
+/// Converts a plain number into formal English words (no "Taka Only"; uses Paisa for decimals).
+pub fn number_to_english_words(amount: f64) -> String {
+    format_english_words_internal(amount, false)
+}
+
+/// Converts an amount string into words matching its input digit script (Bangla for `০-৯`, English for `0-9`)
+/// without adding currency suffixes ("Taka Only" / "টাকা মাত্র").
+pub fn number_to_words_auto(input: &str) -> Option<(String, NumberScript)> {
+    let amount = parse_numeric_amount(input)?;
+    let script = detect_number_script(input);
+    let words = match script {
+        NumberScript::Bangla => number_to_bangla_words(amount),
+        NumberScript::English => number_to_english_words(amount),
+    };
+    Some((words, script))
+}
+
+/// Converts an amount to official Bangla words with Taka, Paisa, and "মাত্র" (cheque/currency format).
+pub fn amount_to_bangla_words(amount: f64) -> String {
+    format_bangla_words_internal(amount, true)
+}
+
+/// Converts an amount to English words with Taka, Paisa, and "Only" (cheque/currency format).
+pub fn amount_to_english_words(amount: f64) -> String {
+    format_english_words_internal(amount, true)
 }
 
 fn integer_to_bangla_words(n: u64) -> String {
@@ -185,39 +280,13 @@ fn integer_to_bangla_words(n: u64) -> String {
         result.push(format!("{} হাজার", BANGLA_ONES[thousand as usize]));
     }
     if hundred > 0 {
-        result.push(format!("{} শত", BANGLA_ONES[hundred as usize]));
+        result.push(format!("{}শত", BANGLA_ONES[hundred as usize]));
     }
     if rest > 0 {
         result.push(BANGLA_ONES[rest as usize].to_string());
     }
 
     result.join(" ")
-}
-
-/// Converts an amount to English words with Taka and Paisa.
-pub fn amount_to_english_words(amount: f64) -> String {
-    if amount < 0.0 {
-        return format!("Minus {}", amount_to_english_words(-amount));
-    }
-
-    let taka = amount.floor() as u64;
-    let paisa = ((amount - taka as f64) * 100.0).round() as u64;
-
-    let mut parts = Vec::new();
-
-    if taka == 0 {
-        parts.push("Zero Taka".to_string());
-    } else {
-        let taka_words = integer_to_english_words(taka);
-        parts.push(format!("{} Taka", taka_words));
-    }
-
-    if paisa > 0 && paisa < 100 {
-        let paisa_words = number_under_100_to_english(paisa);
-        parts.push(format!("and {} Paisa", paisa_words));
-    }
-
-    format!("{} Only", parts.join(" "))
 }
 
 fn integer_to_english_words(n: u64) -> String {
@@ -311,12 +380,12 @@ pub fn parse_numeric_amount(input: &str) -> Option<f64> {
     ascii.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Detects a trailing `<number><trigger>` sequence (e.g. `1250===`) typed immediately before
-/// pressing Enter, returning `(chars_to_replace, converted_words)`.
+/// Detects a trailing `<number><trigger>` sequence (e.g. `420===` or `৪২০===`) typed immediately before
+/// pressing Enter, returning `(chars_to_replace, converted_words)` matching the digit script without currency words.
 pub fn detect_inline_kothay_trigger(
     buffer: &str,
     trigger: &str,
-    english_words: bool,
+    force_english: Option<bool>,
 ) -> Option<(usize, String)> {
     let trig = trigger.trim();
     if trig.is_empty() || !buffer.ends_with(trig) {
@@ -351,10 +420,14 @@ pub fn detect_inline_kothay_trigger(
     let amount = parse_numeric_amount(num_slice)?;
 
     let replace_chars = num_slice.chars().count() + trig.chars().count();
-    let words = if english_words {
-        amount_to_english_words(amount)
+    let is_english = match force_english {
+        Some(flag) => flag,
+        None => detect_number_script(num_slice) == NumberScript::English,
+    };
+    let words = if is_english {
+        number_to_english_words(amount)
     } else {
-        amount_to_bangla_words(amount)
+        number_to_bangla_words(amount)
     };
     Some((replace_chars, words))
 }

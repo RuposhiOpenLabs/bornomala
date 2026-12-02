@@ -173,10 +173,53 @@ impl PhoneticEngine {
         self.config.enable_aliases = enabled;
     }
 
+    /// Expose the default encrypted memory path for UI/maintenance.
+    pub fn default_memory_path() -> Option<PathBuf> {
+        dirs_fallback_memory_path()
+    }
+
+    pub fn set_smart_learning_enabled(&mut self, enabled: bool) {
+        self.memory.set_enabled(enabled);
+    }
+
+    pub fn reload_memory_if_modified(&mut self) {
+        self.memory.reload_if_modified();
+    }
+
+    pub fn clear_learned_memory(&mut self) {
+        self.memory.clear_all();
+    }
+
+    pub fn learned_memory_stats(&self) -> (usize, usize) {
+        self.memory.stats_summary()
+    }
+
     /// Record a chosen candidate selection to train local frequency memory.
     pub fn record_selection(&mut self, roman: &str, bangla: &str) {
-        self.memory.record_selection(roman, bangla);
+        self.record_smart_selection(roman, bangla, true);
+    }
+
+    /// Confidence-weighted & context-aware learning record (`explicit` picks carry higher weight).
+    pub fn record_smart_selection(&mut self, roman: &str, bangla: &str, explicit: bool) {
+        let prev = if self.last_committed_word.is_empty() {
+            None
+        } else {
+            Some(self.last_committed_word.as_str())
+        };
+        self.memory
+            .record_smart_selection(prev, roman, bangla, explicit);
         self.last_committed_word = bangla.to_string();
+    }
+
+    /// Down-weight a mistakenly committed candidate after immediate user Backspace erasure.
+    pub fn record_correction(&mut self, roman: &str, mistaken_bangla: &str) {
+        let prev = if self.last_committed_word.is_empty() {
+            None
+        } else {
+            Some(self.last_committed_word.as_str())
+        };
+        self.memory
+            .record_correction(prev, roman, mistaken_bangla);
     }
 
     /// Pure classic rule transliteration (100% Avro compatibility).
@@ -409,11 +452,21 @@ impl PhoneticEngine {
         // Always ensure classic phonetic is available
         push_candidate(classic_bn, SuggestionSource::ClassicRule);
 
-        // 6. User Selection Frequency Reranking (Local Memory)
+        // 6. User Selection Frequency & Context Bigram Reranking (Smart Memory v2)
+        let prev_ctx = if self.last_committed_word.is_empty() {
+            None
+        } else {
+            Some(self.last_committed_word.as_str())
+        };
         let before_top = candidate_list.first().cloned();
-        self.memory.rerank(word_core, &mut candidate_list);
+        self.memory
+            .rerank_with_context(prev_ctx, word_core, &mut candidate_list);
         if candidate_list.first() != before_top.as_ref() {
             if let Some(top) = candidate_list.first() {
+                source_map.insert(top.clone(), SuggestionSource::Memory);
+            }
+        } else if let Some(top) = candidate_list.first() {
+            if self.memory.composite_score(prev_ctx, word_core, top) >= 1.5 {
                 source_map.insert(top.clone(), SuggestionSource::Memory);
             }
         }

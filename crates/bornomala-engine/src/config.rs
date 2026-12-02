@@ -33,6 +33,10 @@ fn default_kothay_trigger() -> String {
     "===".to_string()
 }
 
+fn default_calc_trigger() -> String {
+    "=".to_string()
+}
+
 fn default_hotkey_inline_convert() -> String {
     "Ctrl+Alt+R".to_string()
 }
@@ -43,6 +47,14 @@ fn default_hotkey_kothay_inline() -> String {
 
 fn default_hotkey_snippet_picker() -> String {
     "Ctrl+;".to_string()
+}
+
+fn default_hotkey_banglish_convert() -> String {
+    "Ctrl+Alt+P".to_string()
+}
+
+fn default_hotkey_digit_convert() -> String {
+    "Ctrl+Alt+D".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,6 +108,12 @@ pub struct AppConfig {
     #[serde(default = "default_hotkey_snippet_picker")]
     pub hotkey_snippet_picker: String,
 
+    #[serde(default = "default_hotkey_banglish_convert")]
+    pub hotkey_banglish_convert: String,
+
+    #[serde(default = "default_hotkey_digit_convert")]
+    pub hotkey_digit_convert: String,
+
     // ------------------------------------------------------------------------
     // 3. Typing Rules & Features
     // ------------------------------------------------------------------------
@@ -127,6 +145,22 @@ pub struct AppConfig {
     /// Inline Number-to-Kothay suffix trigger followed by Enter (e.g. `1250===` + Enter)
     #[serde(default = "default_kothay_trigger")]
     pub kothay_inline_trigger: String,
+
+    /// Enable inline quick calculator macro (`<expr>=` + Enter, e.g. `125*8=` + Enter)
+    #[serde(default = "default_true")]
+    pub enable_inline_calculator: bool,
+
+    /// Inline calculator trigger character/sequence (default `"="`)
+    #[serde(default = "default_calc_trigger")]
+    pub calculator_inline_trigger: String,
+
+    /// Enable adaptive Smart Phonetic Word Learning across sessions
+    #[serde(default = "default_true")]
+    pub enable_smart_learning: bool,
+
+    /// Display brief floating OSD toast when switching input modes via shortcut
+    #[serde(default = "default_true")]
+    pub show_mode_switch_osd: bool,
 
     /// User-defined abbreviation expansion rules
     pub custom_rules: Vec<CustomRule>,
@@ -167,6 +201,8 @@ impl Default for AppConfig {
             hotkey_inline_convert: default_hotkey_inline_convert(),
             hotkey_kothay_inline: default_hotkey_kothay_inline(),
             hotkey_snippet_picker: default_hotkey_snippet_picker(),
+            hotkey_banglish_convert: default_hotkey_banglish_convert(),
+            hotkey_digit_convert: default_hotkey_digit_convert(),
 
             auto_dari: true,
             smart_juktoborno: true,
@@ -176,6 +212,10 @@ impl Default for AppConfig {
             atomic_backspace: false,
             active_unicode_layout: default_unicode_layout(),
             kothay_inline_trigger: default_kothay_trigger(),
+            enable_inline_calculator: true,
+            calculator_inline_trigger: default_calc_trigger(),
+            enable_smart_learning: true,
+            show_mode_switch_osd: true,
             custom_rules: vec![
                 CustomRule {
                     trigger: "bng".to_string(),

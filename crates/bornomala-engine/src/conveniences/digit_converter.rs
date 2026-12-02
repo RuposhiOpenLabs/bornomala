@@ -35,3 +35,11 @@ pub fn convert_digits(text: &str, to_bangla: bool) -> String {
         })
         .collect()
 }
+
+/// Automatically detects whether `text` contains Bangla numerals (`০-৯`) and toggles script:
+/// - Contains Bangla digits (`০-৯`) -> converts to ASCII (`0-9`)
+/// - Otherwise -> converts ASCII digits (`0-9`) to Bangla (`০-৯`)
+pub fn convert_digits_smart(text: &str) -> String {
+    let has_bangla = text.chars().any(|c| matches!(c, '০'..='৯'));
+    convert_digits(text, !has_bangla)
+}

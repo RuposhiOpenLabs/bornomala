@@ -2,7 +2,8 @@ use bornomala_engine::conveniences::fonts::{
     generate_powershell_font_installer, get_preloaded_fonts, FontInstallScope,
 };
 use bornomala_engine::{
-    amount_to_bangla_words, amount_to_english_words, convert_digits, gregorian_to_bangla,
+    amount_to_bangla_words, amount_to_english_words, convert_digits, convert_digits_smart,
+    gregorian_to_bangla, number_to_bangla_words, number_to_english_words, parse_numeric_amount,
     AutostartManager, BanglaConverter, BornomalaEngine, InputScheme, KeyEvent, TextEdit,
     DEFAULT_SPLASH_DURATION_MS, REGISTRY_RUN_KEY, REGISTRY_VALUE_NAME,
 };
@@ -48,14 +49,14 @@ COMMANDS:
     type      Run a simulated keystroke script through an input scheme
               Usage: bornomala-cli type --scheme <unicode|ansi|phonetic> <KEYS>
 
-    amount    Convert numerical amount into formal Bangla and English words
-              Usage: bornomala-cli amount <NUMBER>
+    amount    Convert number into formal Bangla and English words (plain by default, or --currency)
+              Usage: bornomala-cli amount [--currency] <NUMBER>
 
     date      Show today's date or convert date to Revised Bangla Calendar
               Usage: bornomala-cli date [YYYY-MM-DD]
 
     digits    Toggle digits between English (0-9) and Bangla (০-৯)
-              Usage: bornomala-cli digits [--to-bangla | --to-english] <TEXT>
+              Usage: bornomala-cli digits [--to-bangla | --to-english | --smart] <TEXT>
 
     help      Show this help information
 "#
@@ -331,18 +332,27 @@ fn handle_type(args: &[String]) {
 
 fn handle_amount(args: &[String]) {
     if args.is_empty() {
-        eprintln!("Usage: bornomala-cli amount <NUMBER>");
+        eprintln!("Usage: bornomala-cli amount [--currency] <NUMBER>");
         return;
     }
-    let num_str = &args[0];
-    let cleaned = num_str.replace(',', "");
-    match cleaned.parse::<f64>() {
-        Ok(val) => {
-            println!("Amount: {}", val);
-            println!("Bangla:  {}", amount_to_bangla_words(val));
-            println!("English: {}", amount_to_english_words(val));
+    let currency = args.iter().any(|a| a == "--currency");
+    let num_str = args
+        .iter()
+        .find(|a| !a.starts_with("--") || a.parse::<f64>().is_ok())
+        .map(String::as_str)
+        .unwrap_or("");
+    match parse_numeric_amount(num_str) {
+        Some(val) => {
+            println!("Number:  {}", val);
+            if currency {
+                println!("Bangla:  {}", amount_to_bangla_words(val));
+                println!("English: {}", amount_to_english_words(val));
+            } else {
+                println!("Bangla:  {}", number_to_bangla_words(val));
+                println!("English: {}", number_to_english_words(val));
+            }
         }
-        Err(_) => {
+        None => {
             eprintln!("Invalid numeric amount: {}", num_str);
         }
     }
@@ -373,7 +383,13 @@ fn handle_date(args: &[String]) {
 
 fn handle_digits(args: &[String]) {
     if args.is_empty() {
-        eprintln!("Usage: bornomala-cli digits [--to-bangla | --to-english] <TEXT>");
+        eprintln!("Usage: bornomala-cli digits [--to-bangla | --to-english | --smart] <TEXT>");
+        return;
+    }
+
+    if args[0] == "--smart" {
+        let text = get_input_text(args.get(1));
+        println!("{}", convert_digits_smart(&text));
         return;
     }
 

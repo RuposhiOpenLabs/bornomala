@@ -6,8 +6,8 @@
 use super::api::*;
 use super::toolbar::FloatingToolbar;
 use bornomala_engine::{
-    amount_to_bangla_words, parse_numeric_amount, BanglaConverter, BornomalaEngine, InputScheme,
-    KeyEvent, TextEdit,
+    convert_digits_smart, number_to_words_auto, AppConfig, BanglaConverter, BornomalaEngine,
+    InputScheme, KeyEvent, TextEdit,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -21,6 +21,8 @@ const ID_HOTKEY_CONVERTER: i32 = 6;
 const ID_HOTKEY_INLINE_CONVERT: i32 = 7;
 const ID_HOTKEY_KOTHAY_INLINE: i32 = 8;
 const ID_HOTKEY_SNIPPET_PICKER: i32 = 9;
+const ID_HOTKEY_BANGLISH_CONVERT: i32 = 10;
+const ID_HOTKEY_DIGIT_CONVERT: i32 = 11;
 pub const TIMER_ID_PER_APP_WATCH: usize = 9001;
 
 fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
@@ -161,6 +163,7 @@ impl KeyboardHook {
             let mut engine = BornomalaEngine::new(initial_scheme);
             engine.apply_config(&cfg);
             PER_APP_SWITCHING_ENABLED.store(cfg.per_app_mode_switching, Ordering::SeqCst);
+            super::osd::set_enabled(cfg.show_mode_switch_osd);
             GLOBAL_ENGINE = Some(Mutex::new(engine));
 
             Self::register_all_hotkeys(hwnd, &cfg);
@@ -169,6 +172,7 @@ impl KeyboardHook {
             HOOK_HANDLE = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_keyboard_proc, hinstance, 0);
             MOUSE_HOOK_HANDLE = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, hinstance, 0);
             SetTimer(hwnd, TIMER_ID_PER_APP_WATCH, 250, None);
+            super::osd::arm();
         }
     }
 
@@ -225,17 +229,30 @@ impl KeyboardHook {
                 MOD_CONTROL,
                 0xBA,
             );
+            reg(
+                ID_HOTKEY_BANGLISH_CONVERT,
+                &cfg.hotkey_banglish_convert,
+                MOD_CONTROL | MOD_ALT,
+                'P' as u32,
+            );
+            reg(
+                ID_HOTKEY_DIGIT_CONVERT,
+                &cfg.hotkey_digit_convert,
+                MOD_CONTROL | MOD_ALT,
+                'D' as u32,
+            );
         }
     }
 
     pub fn reload_config(hwnd: HWND) {
         unsafe {
-            for id in 1..=9 {
+            for id in 1..=11 {
                 UnregisterHotKey(hwnd, id);
             }
 
             let cfg = bornomala_engine::AppConfig::load();
             PER_APP_SWITCHING_ENABLED.store(cfg.per_app_mode_switching, Ordering::SeqCst);
+            super::osd::set_enabled(cfg.show_mode_switch_osd);
             Self::register_all_hotkeys(hwnd, &cfg);
 
             if let Some(ref engine_mutex) = GLOBAL_ENGINE {
@@ -297,6 +314,16 @@ impl KeyboardHook {
             ID_HOTKEY_KOTHAY_INLINE => {
                 Self::cancel_active_composition();
                 spawn_inline_kothay_convert();
+                return;
+            }
+            ID_HOTKEY_BANGLISH_CONVERT => {
+                Self::cancel_active_composition();
+                spawn_inline_banglish_convert();
+                return;
+            }
+            ID_HOTKEY_DIGIT_CONVERT => {
+                Self::cancel_active_composition();
+                spawn_inline_digit_convert();
                 return;
             }
             ID_HOTKEY_SNIPPET_PICKER => {
@@ -435,6 +462,27 @@ impl KeyboardHook {
         }
     }
 
+    pub fn clear_learned_memory() {
+        unsafe {
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(mut engine) = engine_mutex.lock() {
+                    engine.phonetic_engine_mut().clear_learned_memory();
+                }
+            }
+        }
+    }
+
+    pub fn learned_memory_stats() -> (usize, usize) {
+        unsafe {
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(engine) = engine_mutex.lock() {
+                    return engine.phonetic_engine().core().learned_memory_stats();
+                }
+            }
+        }
+        (0, 0)
+    }
+
     pub fn cleanup(hwnd: HWND) {
         unsafe {
             KillTimer(hwnd, TIMER_ID_PER_APP_WATCH);
@@ -446,7 +494,7 @@ impl KeyboardHook {
                 UnhookWindowsHookEx(MOUSE_HOOK_HANDLE);
                 MOUSE_HOOK_HANDLE = 0;
             }
-            for id in 1..=9 {
+            for id in 1..=11 {
                 UnregisterHotKey(hwnd, id);
             }
         }
@@ -589,6 +637,15 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 };
                 Some(c)
             }
+            // Numeric keypad digits & arithmetic operators (fixes 452=== and calculator NumPad input)
+            0x60..=0x69 if !shift_down && (GetKeyState(VK_NUMLOCK as i32) & 1) != 0 => {
+                Some((b'0' + (vk - 0x60) as u8) as char)
+            }
+            0x6A => Some('*'),
+            0x6B => Some('+'),
+            0x6D => Some('-'),
+            0x6E => Some('.'),
+            0x6F => Some('/'),
             VK_SPACE => Some(' '),
             VK_BACK => Some('\x08'),
             VK_RETURN => Some('\n'),
@@ -622,6 +679,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     LAST_TARGET_HWND = cur_focus;
                 }
 
+                let maybe_pending_kothay_fallback =
+                    vk == VK_RETURN && !ctrl_down && !alt_down && engine.host_tail_ends_with_inline_trigger();
+
                 let event = KeyEvent::new_down(vk, ch, shift_down, ctrl_down, alt_down);
                 let action = engine.process_key(&event);
 
@@ -630,6 +690,10 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 if handled_edits || action.consumed {
                     sync_candidate_popup(&engine);
                     return 1; // Intercept and block original ASCII key
+                } else if maybe_pending_kothay_fallback {
+                    // Fallback when user typed `===` after pre-existing digits (e.g. cursor clicked after `452`)
+                    spawn_inline_macro_line_fallback();
+                    return 1;
                 } else if engine.active_scheme() != InputScheme::Phonetic
                     || engine.phonetic_engine().roman_buffer().is_empty()
                 {
@@ -855,7 +919,98 @@ fn spawn_inline_selection_convert() {
 
 fn spawn_inline_kothay_convert() {
     spawn_clipboard_transform_hotkey(true, |selected| {
-        let amount = parse_numeric_amount(selected)?;
-        Some((amount_to_bangla_words(amount), "Number -> Kothay"))
+        let (words, _) = number_to_words_auto(selected)?;
+        Some((words, "Number -> Kothay"))
+    });
+}
+
+fn spawn_inline_banglish_convert() {
+    spawn_clipboard_transform_hotkey(true, |selected| {
+        let trimmed = selected.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let cfg = AppConfig::load();
+        let mut eng = BornomalaEngine::new(InputScheme::Phonetic);
+        eng.apply_config(&cfg);
+        let converted = eng.convert_banglish_to_bangla(selected);
+        if converted == selected {
+            None
+        } else {
+            Some((converted, "Banglish -> Bangla"))
+        }
+    });
+}
+
+fn spawn_inline_digit_convert() {
+    spawn_clipboard_transform_hotkey(true, |selected| {
+        let converted = convert_digits_smart(selected);
+        if converted == selected {
+            None
+        } else {
+            Some((converted, "Toggle Digits"))
+        }
+    });
+}
+
+/// Handles `=== + Enter` (or `<expr>= + Enter`) when digits existed before focus/click
+/// by grabbing the current line prefix via `Shift+Home` -> `Ctrl+C`, resolving the macro,
+/// replacing only the macro suffix cleanly, and falling back to a plain Enter if none matched.
+fn spawn_inline_macro_line_fallback() {
+    if TRANSFORM_BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(|| {
+        struct BusyGuard;
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                TRANSFORM_BUSY.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = BusyGuard;
+
+        unsafe {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            release_held_hotkey_modifiers();
+            let prev_clip = read_clipboard_text(0);
+
+            if OpenClipboard(0) != 0 {
+                EmptyClipboard();
+                CloseClipboard();
+            }
+
+            send_vk_chord(&[VK_SHIFT], VK_HOME);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            send_vk_chord(&[VK_CONTROL], 'C' as u32);
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let line_prefix = read_clipboard_text(0).unwrap_or_default();
+
+            // Collapse non-empty selection right back to original caret position
+            if !line_prefix.is_empty() {
+                send_vk_chord(&[], VK_RIGHT);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+
+            let cfg = AppConfig::load();
+            let mut eng = BornomalaEngine::new(InputScheme::PassThrough);
+            eng.apply_config(&cfg);
+
+            if let Some((replace_count, replacement, _)) =
+                eng.resolve_inline_macro_in_text(&line_prefix)
+            {
+                send_replacement(replace_count, &replacement);
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            } else {
+                // Not a valid number/math macro: pass normal Enter key through
+                send_vk_chord(&[], VK_RETURN);
+            }
+
+            if let Some(old) = prev_clip {
+                let _ = write_clipboard_text(0, &old);
+            }
+        }
     });
 }

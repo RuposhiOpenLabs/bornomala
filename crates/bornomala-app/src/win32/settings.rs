@@ -36,6 +36,7 @@ const ID_CHK_BANGLA_DIGITS: usize = 4010;
 const ID_CHK_ATOMIC_BS: usize = 4016;
 const ID_CB_LAYOUT: usize = 4017;
 const ID_BTN_IMPORT_LAYOUT: usize = 4018;
+const ID_CHK_MODE_OSD: usize = 4019;
 
 // Tab 1: Phonetic, Hotkeys & Snippets
 const ID_EDIT_HK_PHONETIC: usize = 4011;
@@ -47,10 +48,16 @@ const ID_EDIT_HK_INLINE_CONV: usize = 4050;
 const ID_EDIT_HK_KOTHAY: usize = 4051;
 const ID_EDIT_HK_SNIPPET: usize = 4052;
 const ID_EDIT_KOTHAY_TRIG: usize = 4053;
+const ID_EDIT_HK_BANGLISH: usize = 4054;
+const ID_EDIT_HK_DIGITS: usize = 4055;
+const ID_EDIT_CALC_TRIG: usize = 4056;
 const ID_CHK_AUTO_DARI: usize = 4021;
 const ID_CHK_SMART_JUKTO: usize = 4022;
 const ID_CHK_SUGGESTIONS: usize = 4023;
 const ID_CHK_ALIASES: usize = 4025;
+const ID_CHK_SMART_LEARNING: usize = 4027;
+const ID_CHK_INLINE_CALC: usize = 4028;
+const ID_BTN_RESET_MEMORY: usize = 4029;
 const ID_EDIT_CUSTOM_RULES: usize = 4024;
 const ID_EDIT_CUSTOM_SNIPPETS: usize = 4026;
 
@@ -340,6 +347,7 @@ const TAB0_IDS: &[usize] = &[
     ID_CHK_ATOMIC_BS,
     ID_CB_LAYOUT,
     ID_BTN_IMPORT_LAYOUT,
+    ID_CHK_MODE_OSD,
 ];
 
 const TAB1_IDS: &[usize] = &[
@@ -352,10 +360,16 @@ const TAB1_IDS: &[usize] = &[
     ID_EDIT_HK_KOTHAY,
     ID_EDIT_HK_SNIPPET,
     ID_EDIT_KOTHAY_TRIG,
+    ID_EDIT_HK_BANGLISH,
+    ID_EDIT_HK_DIGITS,
+    ID_EDIT_CALC_TRIG,
     ID_CHK_AUTO_DARI,
     ID_CHK_SMART_JUKTO,
     ID_CHK_SUGGESTIONS,
     ID_CHK_ALIASES,
+    ID_CHK_SMART_LEARNING,
+    ID_CHK_INLINE_CALC,
+    ID_BTN_RESET_MEMORY,
     ID_EDIT_CUSTOM_RULES,
     ID_EDIT_CUSTOM_SNIPPETS,
 ];
@@ -591,7 +605,8 @@ unsafe extern "system" fn settings_wnd_proc(
             // TAB 0: General, Numerals, Backspace, Layouts, Per-App (Default OFF)
             // ==============================================================
             mk_lbl(0, 24, 108, 400, 20, "১. স্টার্টআপ ও প্রারম্ভিক টাইপিং মোড:", true);
-            mk_chk(28, 132, 420, "ট্রে-তে মিনিমাইজ হয়ে শুরু করুন (Start minimized in tray)", ID_CHK_START_TRAY, config.toolbar_minimized);
+            mk_chk(28, 132, 410, "ট্রে-তে মিনিমাইজ হয়ে শুরু করুন (Start minimized in tray)", ID_CHK_START_TRAY, config.toolbar_minimized);
+            mk_chk(455, 132, 210, "মোড পরিবর্তনে OSD টোস্ট", ID_CHK_MODE_OSD, config.show_mode_switch_osd);
             mk_chk(28, 156, 420, "কম্পিউটার চালুর সাথে স্বয়ংক্রিয়ভাবে চালু করুন (Launch on startup)", ID_CHK_AUTO_START, config.launch_on_startup);
             mk_chk(28, 180, 420, "স্টার্টআপ স্প্ল্যাশ স্ক্রিন দেখান (Show splash artwork)", ID_CHK_SHOW_SPLASH, config.show_splash_screen);
 
@@ -679,42 +694,69 @@ unsafe extern "system" fn settings_wnd_proc(
             // ==============================================================
             // TAB 1: Phonetic, Aliases, Hotkeys, Kothay Trigger, Custom Snippets
             // ==============================================================
-            mk_lbl(1, 24, 108, 400, 20, "১. ফোনেটিক ও সাজেশন অপশন:", true);
-            mk_chk(28, 132, 200, "স্বয়ংক্রিয় দাঁড়ি ('.' = '।')", ID_CHK_AUTO_DARI, config.auto_dari);
-            mk_chk(235, 132, 210, "স্মার্ট যুক্তবর্ণ সংযোগ", ID_CHK_SMART_JUKTO, config.smart_juktoborno);
-            mk_chk(455, 132, 200, "শব্দের পূর্বাভাস বক্স", ID_CHK_SUGGESTIONS, config.enable_suggestions);
-            mk_chk(28, 156, 560, "স্মার্ট বানান ও অ্যালিয়াস সাজেশন ('gyan' ➔ 'জ্ঞান', 'biggyan' ➔ 'বিজ্ঞান')", ID_CHK_ALIASES, config.enable_aliases);
+            mk_lbl(1, 24, 106, 460, 18, "১. ফোনেটিক, স্মার্ট লার্নিং ও ক্যালকুলেটর অপশন:", true);
+            mk_chk(28, 130, 200, "স্বয়ংক্রিয় দাঁড়ি ('.' = '।')", ID_CHK_AUTO_DARI, config.auto_dari);
+            mk_chk(235, 130, 210, "স্মার্ট যুক্তবর্ণ সংযোগ", ID_CHK_SMART_JUKTO, config.smart_juktoborno);
+            mk_chk(455, 130, 200, "শব্দের পূর্বাভাস বক্স", ID_CHK_SUGGESTIONS, config.enable_suggestions);
+            mk_chk(28, 154, 320, "স্মার্ট বানান ও অ্যালিয়াস ('gyan' ➔ 'জ্ঞান')", ID_CHK_ALIASES, config.enable_aliases);
+            mk_chk(355, 154, 305, "স্মার্ট ওয়ার্ড লার্নিং (প্রসঙ্গভিত্তিক মেমোরি)", ID_CHK_SMART_LEARNING, config.enable_smart_learning);
+            mk_chk(28, 178, 395, "ইনলাইন কুইক ক্যালকুলেটর (যেমন: 125*8= + Enter)", ID_CHK_INLINE_CALC, config.enable_inline_calculator);
 
-            mk_lbl(1, 24, 188, 400, 20, "২. গ্লোবাল হটকি ও ইনলাইন শর্টকাটসমূহ:", true);
-            mk_lbl(1, 28, 214, 95, 20, "ফোনেটিক:", false);
-            mk_edit(125, 211, 90, 24, ID_EDIT_HK_PHONETIC, &config.hotkey_phonetic, false);
-            mk_lbl(1, 230, 214, 95, 20, "ইউনিকোড:", false);
-            mk_edit(328, 211, 105, 24, ID_EDIT_HK_UNICODE, &config.hotkey_unicode, false);
-            mk_lbl(1, 450, 214, 90, 20, "বিজয় ANSI:", false);
-            mk_edit(545, 211, 105, 24, ID_EDIT_HK_ANSI, &config.hotkey_ansi, false);
+            let (mem_words, mem_ctx) = super::hook::KeyboardHook::learned_memory_stats();
+            let reset_mem_label = format!("🧠 স্মৃতি মুছুন ({} শব্দ, {} প্রসঙ্গ)", mem_words, mem_ctx);
+            let btn_reset_mem = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide(&reset_mem_label).as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                430,
+                176,
+                226,
+                24,
+                hwnd,
+                ID_BTN_RESET_MEMORY,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_reset_mem, WM_SETFONT, f_norm, 1);
 
-            mk_lbl(1, 28, 244, 95, 20, "ইংরেজি:", false);
-            mk_edit(125, 241, 90, 24, ID_EDIT_HK_ENGLISH, &config.hotkey_english, false);
-            mk_lbl(1, 230, 244, 95, 20, "কনভার্টার:", false);
-            mk_edit(328, 241, 105, 24, ID_EDIT_HK_CONVERTER, &config.hotkey_converter, false);
-            mk_lbl(1, 450, 244, 95, 20, "ইনলাইন কনভার্ট:", false);
-            mk_edit(545, 241, 105, 24, ID_EDIT_HK_INLINE_CONV, &config.hotkey_inline_convert, false);
+            mk_lbl(1, 24, 204, 480, 18, "২. গ্লোবাল হটকি ও ইনলাইন শর্টকাটসমূহ:", true);
+            mk_lbl(1, 28, 229, 95, 20, "ফোনেটিক:", false);
+            mk_edit(125, 226, 90, 24, ID_EDIT_HK_PHONETIC, &config.hotkey_phonetic, false);
+            mk_lbl(1, 230, 229, 95, 20, "ইউনিকোড:", false);
+            mk_edit(328, 226, 105, 24, ID_EDIT_HK_UNICODE, &config.hotkey_unicode, false);
+            mk_lbl(1, 450, 229, 90, 20, "বিজয় ANSI:", false);
+            mk_edit(545, 226, 105, 24, ID_EDIT_HK_ANSI, &config.hotkey_ansi, false);
 
-            mk_lbl(1, 28, 274, 95, 20, "কথায় হটকি:", false);
-            mk_edit(125, 271, 90, 24, ID_EDIT_HK_KOTHAY, &config.hotkey_kothay_inline, false);
-            mk_lbl(1, 230, 274, 95, 20, "স্নিপেট পিকার:", false);
-            mk_edit(328, 271, 105, 24, ID_EDIT_HK_SNIPPET, &config.hotkey_snippet_picker, false);
-            mk_lbl(1, 450, 274, 95, 20, "কথায় ট্রিগার:", false);
-            mk_edit(545, 271, 105, 24, ID_EDIT_KOTHAY_TRIG, &config.kothay_inline_trigger, false);
+            mk_lbl(1, 28, 257, 95, 20, "ইংরেজি:", false);
+            mk_edit(125, 254, 90, 24, ID_EDIT_HK_ENGLISH, &config.hotkey_english, false);
+            mk_lbl(1, 230, 257, 95, 20, "কনভার্টার:", false);
+            mk_edit(328, 254, 105, 24, ID_EDIT_HK_CONVERTER, &config.hotkey_converter, false);
+            mk_lbl(1, 450, 257, 95, 20, "ইনলাইন কনভার্ট:", false);
+            mk_edit(545, 254, 105, 24, ID_EDIT_HK_INLINE_CONV, &config.hotkey_inline_convert, false);
 
-            mk_lbl(1, 24, 306, 620, 18, "৩. কাস্টম ফোনেটিক শব্দ (যেমন: bng = বাংলাদেশ):", true);
+            mk_lbl(1, 28, 285, 95, 20, "কথায় হটকি:", false);
+            mk_edit(125, 282, 90, 24, ID_EDIT_HK_KOTHAY, &config.hotkey_kothay_inline, false);
+            mk_lbl(1, 230, 285, 95, 20, "স্নিপেট পিকার:", false);
+            mk_edit(328, 282, 105, 24, ID_EDIT_HK_SNIPPET, &config.hotkey_snippet_picker, false);
+            mk_lbl(1, 450, 285, 95, 20, "কথায় ট্রিগার:", false);
+            mk_edit(545, 282, 105, 24, ID_EDIT_KOTHAY_TRIG, &config.kothay_inline_trigger, false);
+
+            mk_lbl(1, 28, 313, 95, 20, "বাংলিশ হটকি:", false);
+            mk_edit(125, 310, 90, 24, ID_EDIT_HK_BANGLISH, &config.hotkey_banglish_convert, false);
+            mk_lbl(1, 230, 313, 95, 20, "সংখ্যা টগল:", false);
+            mk_edit(328, 310, 105, 24, ID_EDIT_HK_DIGITS, &config.hotkey_digit_convert, false);
+            mk_lbl(1, 450, 313, 95, 20, "গণনা ট্রিগার:", false);
+            mk_edit(545, 310, 105, 24, ID_EDIT_CALC_TRIG, &config.calculator_inline_trigger, false);
+
+            mk_lbl(1, 24, 340, 620, 18, "৩. কাস্টম ফোনেটিক শব্দ (যেমন: bng = বাংলাদেশ):", true);
             let mut rules_txt = String::new();
             for r in &config.custom_rules {
                 rules_txt.push_str(&format!("{} = {}\r\n", r.trigger, r.replacement));
             }
-            mk_edit(24, 328, 626, 58, ID_EDIT_CUSTOM_RULES, &rules_txt, true);
+            mk_edit(24, 360, 626, 48, ID_EDIT_CUSTOM_RULES, &rules_txt, true);
 
-            mk_lbl(1, 24, 396, 620, 18, "৪. কাস্টম অফিস ও তারিখ স্নিপেট (যেমন: ;off = প্রধান কার্যালয়, ঢাকা):", true);
+            mk_lbl(1, 24, 414, 620, 18, "৪. কাস্টম অফিস ও তারিখ স্নিপেট (যেমন: ;off = প্রধান কার্যালয়, ঢাকা):", true);
             let mut snip_txt = String::new();
             let mut skeys: Vec<_> = config.custom_snippets.keys().collect();
             skeys.sort();
@@ -723,7 +765,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     snip_txt.push_str(&format!("{} = {}\r\n", sk, sv));
                 }
             }
-            mk_edit(24, 418, 626, 66, ID_EDIT_CUSTOM_SNIPPETS, &snip_txt, true);
+            mk_edit(24, 434, 626, 56, ID_EDIT_CUSTOM_SNIPPETS, &snip_txt, true);
 
             // ==============================================================
             // TAB 2: Theme Switcher & Built-in Bangla Font Previewer / Repair
@@ -1115,11 +1157,29 @@ unsafe extern "system" fn settings_wnd_proc(
                     );
                 }
 
+                ID_BTN_RESET_MEMORY => {
+                    super::hook::KeyboardHook::clear_learned_memory();
+                    let btn_h = GetDlgItem(hwnd, ID_BTN_RESET_MEMORY as i32);
+                    if btn_h != 0 {
+                        SetWindowTextW(
+                            btn_h,
+                            to_wide("🧠 স্মৃতি মুছুন (০ শব্দ, ০ প্রসঙ্গ)").as_ptr(),
+                        );
+                    }
+                    MessageBoxW(
+                        hwnd,
+                        to_wide("স্মার্ট ফোনেটিক শব্দ ও প্রসঙ্গ স্মৃতি সফলভাবে মুছে ফেলা হয়েছে।").as_ptr(),
+                        to_wide("স্মৃতি রিসেট").as_ptr(),
+                        0x00000040,
+                    );
+                }
+
                 ID_BTN_SAVE => {
                     let mut config = AppConfig::load();
                     config.toolbar_minimized = get_check(hwnd, ID_CHK_START_TRAY);
                     config.launch_on_startup = get_check(hwnd, ID_CHK_AUTO_START);
                     config.show_splash_screen = get_check(hwnd, ID_CHK_SHOW_SPLASH);
+                    config.show_mode_switch_osd = get_check(hwnd, ID_CHK_MODE_OSD);
                     config.per_app_mode_switching = get_check(hwnd, ID_CHK_PER_APP);
                     config.bangla_digits = get_check(hwnd, ID_CHK_BANGLA_DIGITS);
                     config.atomic_backspace = get_check(hwnd, ID_CHK_ATOMIC_BS);
@@ -1165,15 +1225,23 @@ unsafe extern "system" fn settings_wnd_proc(
                     config.hotkey_inline_convert = get_edit_str(hwnd, ID_EDIT_HK_INLINE_CONV);
                     config.hotkey_kothay_inline = get_edit_str(hwnd, ID_EDIT_HK_KOTHAY);
                     config.hotkey_snippet_picker = get_edit_str(hwnd, ID_EDIT_HK_SNIPPET);
+                    config.hotkey_banglish_convert = get_edit_str(hwnd, ID_EDIT_HK_BANGLISH);
+                    config.hotkey_digit_convert = get_edit_str(hwnd, ID_EDIT_HK_DIGITS);
                     let ktrig = get_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG);
                     if !ktrig.is_empty() {
                         config.kothay_inline_trigger = ktrig;
+                    }
+                    let ctrig = get_edit_str(hwnd, ID_EDIT_CALC_TRIG);
+                    if !ctrig.is_empty() {
+                        config.calculator_inline_trigger = ctrig;
                     }
 
                     config.auto_dari = get_check(hwnd, ID_CHK_AUTO_DARI);
                     config.smart_juktoborno = get_check(hwnd, ID_CHK_SMART_JUKTO);
                     config.enable_suggestions = get_check(hwnd, ID_CHK_SUGGESTIONS);
                     config.enable_aliases = get_check(hwnd, ID_CHK_ALIASES);
+                    config.enable_smart_learning = get_check(hwnd, ID_CHK_SMART_LEARNING);
+                    config.enable_inline_calculator = get_check(hwnd, ID_CHK_INLINE_CALC);
 
                     let mut parsed_rules = Vec::new();
                     for line in get_edit_str(hwnd, ID_EDIT_CUSTOM_RULES).lines() {
@@ -1244,6 +1312,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     set_check(hwnd, ID_CHK_START_TRAY, d.toolbar_minimized);
                     set_check(hwnd, ID_CHK_AUTO_START, d.launch_on_startup);
                     set_check(hwnd, ID_CHK_SHOW_SPLASH, d.show_splash_screen);
+                    set_check(hwnd, ID_CHK_MODE_OSD, d.show_mode_switch_osd);
                     set_check(hwnd, ID_CHK_PER_APP, d.per_app_mode_switching); // false / OFF
                     set_check(hwnd, ID_CHK_BANGLA_DIGITS, d.bangla_digits);
                     set_check(hwnd, ID_CHK_ATOMIC_BS, d.atomic_backspace);
@@ -1257,6 +1326,8 @@ unsafe extern "system" fn settings_wnd_proc(
                     set_check(hwnd, ID_CHK_SMART_JUKTO, d.smart_juktoborno);
                     set_check(hwnd, ID_CHK_SUGGESTIONS, d.enable_suggestions);
                     set_check(hwnd, ID_CHK_ALIASES, d.enable_aliases);
+                    set_check(hwnd, ID_CHK_SMART_LEARNING, d.enable_smart_learning);
+                    set_check(hwnd, ID_CHK_INLINE_CALC, d.enable_inline_calculator);
                     set_edit_str(hwnd, ID_EDIT_HK_PHONETIC, &d.hotkey_phonetic);
                     set_edit_str(hwnd, ID_EDIT_HK_UNICODE, &d.hotkey_unicode);
                     set_edit_str(hwnd, ID_EDIT_HK_ANSI, &d.hotkey_ansi);
@@ -1266,6 +1337,9 @@ unsafe extern "system" fn settings_wnd_proc(
                     set_edit_str(hwnd, ID_EDIT_HK_KOTHAY, &d.hotkey_kothay_inline);
                     set_edit_str(hwnd, ID_EDIT_HK_SNIPPET, &d.hotkey_snippet_picker);
                     set_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG, &d.kothay_inline_trigger);
+                    set_edit_str(hwnd, ID_EDIT_HK_BANGLISH, &d.hotkey_banglish_convert);
+                    set_edit_str(hwnd, ID_EDIT_HK_DIGITS, &d.hotkey_digit_convert);
+                    set_edit_str(hwnd, ID_EDIT_CALC_TRIG, &d.calculator_inline_trigger);
 
                     set_check(hwnd, ID_RADIO_THEME_LIGHT, true);
                     set_check(hwnd, ID_RADIO_THEME_DARK, false);

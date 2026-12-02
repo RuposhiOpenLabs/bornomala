@@ -244,25 +244,52 @@ fn test_converter_bidirectional() {
 
 #[test]
 fn test_amount_in_words_bangla() {
+    use bornomala_engine::{
+        number_to_bangla_words, number_to_words_auto, NumberScript,
+    };
+
     assert_eq!(
         amount_to_bangla_words(1234.50),
-        "এক হাজার দুই শত চৌত্রিশ টাকা পঞ্চাশ পয়সা মাত্র"
+        "এক হাজার দুইশত চৌত্রিশ টাকা পঞ্চাশ পয়সা মাত্র"
     );
-    assert_eq!(amount_to_bangla_words(500.00), "পাঁচ শত টাকা মাত্র");
+    assert_eq!(amount_to_bangla_words(500.00), "পাঁচশত টাকা মাত্র");
     assert_eq!(amount_to_bangla_words(100000.00), "এক লাখ টাকা মাত্র");
     assert_eq!(
         amount_to_bangla_words(25000000.00),
         "দুই কোটি পঞ্চাশ লাখ টাকা মাত্র"
     );
+
+    // Plain number mode (no "টাকা মাত্র"; Paisa retained for decimals; joined শত)
+    assert_eq!(number_to_bangla_words(420.0), "চারশত বিশ");
+    assert_eq!(
+        number_to_bangla_words(420.50),
+        "চারশত বিশ এবং পঞ্চাশ পয়সা"
+    );
+    assert_eq!(
+        number_to_words_auto("৪২০"),
+        Some(("চারশত বিশ".to_string(), NumberScript::Bangla))
+    );
+    assert_eq!(
+        number_to_words_auto("420"),
+        Some(("Four Hundred Twenty".to_string(), NumberScript::English))
+    );
 }
 
 #[test]
 fn test_amount_in_words_english() {
+    use bornomala_engine::number_to_english_words;
+
     assert_eq!(
         amount_to_english_words(1234.50),
         "One Thousand Two Hundred Thirty-Four Taka and Fifty Paisa Only"
     );
     assert_eq!(amount_to_english_words(500.00), "Five Hundred Taka Only");
+
+    assert_eq!(number_to_english_words(420.0), "Four Hundred Twenty");
+    assert_eq!(
+        number_to_english_words(420.50),
+        "Four Hundred Twenty and Fifty Paisa"
+    );
 }
 
 #[test]
