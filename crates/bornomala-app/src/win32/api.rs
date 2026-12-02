@@ -14,6 +14,7 @@ pub type HBITMAP = usize;
 pub type HMENU = usize;
 pub type HICON = usize;
 pub type HCURSOR = usize;
+pub type HWINEVENTHOOK = usize;
 pub type WPARAM = usize;
 pub type LPARAM = isize;
 pub type LRESULT = isize;
@@ -22,6 +23,16 @@ pub type BOOL = i32;
 pub type COLORREF = u32;
 pub type LPCWSTR = *const u16;
 pub type LPWSTR = *mut u16;
+pub type WINEVENTPROC = unsafe extern "system" fn(
+    hWinEventHook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    idObject: i32,
+    idChild: i32,
+    idEventThread: u32,
+    dwmsEventTime: u32,
+);
+pub type WNDENUMPROC = unsafe extern "system" fn(hwnd: HWND, lParam: LPARAM) -> BOOL;
 
 pub const TRUE: BOOL = 1;
 pub const FALSE: BOOL = 0;
@@ -155,6 +166,11 @@ pub const WM_BORNOMALA_UPDATE_AVAILABLE: u32 = WM_USER + 301;
 pub const WM_BORNOMALA_TRIGGER_UPDATE_CHECK: u32 = WM_USER + 302;
 pub const WM_BORNOMALA_CANCEL_COMPOSITION: u32 = WM_USER + 303;
 pub const WM_BORNOMALA_SHOW_BALLOON: u32 = WM_USER + 304;
+pub const WM_BORNOMALA_SYNC_PER_APP: u32 = WM_USER + 305;
+
+pub const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+pub const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+pub const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 
 pub const PS_SOLID: i32 = 0;
 pub const PS_NULL: i32 = 5;
@@ -816,6 +832,23 @@ extern "system" {
 
     // Process & Thread Management
     pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut u32) -> u32;
+    pub fn GetCurrentProcessId() -> u32;
+    pub fn GetClassNameW(hWnd: HWND, lpClassName: LPWSTR, nMaxCount: i32) -> i32;
+    pub fn EnumChildWindows(
+        hWndParent: HWND,
+        lpEnumFunc: WNDENUMPROC,
+        lParam: LPARAM,
+    ) -> BOOL;
+    pub fn SetWinEventHook(
+        eventMin: u32,
+        eventMax: u32,
+        hmodWinEventProc: HINSTANCE,
+        pfnWinEventProc: WINEVENTPROC,
+        idProcess: u32,
+        idThread: u32,
+        dwFlags: u32,
+    ) -> HWINEVENTHOOK;
+    pub fn UnhookWinEvent(hWinEventHook: HWINEVENTHOOK) -> BOOL;
     pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> usize;
     pub fn TerminateProcess(hProcess: usize, uExitCode: u32) -> BOOL;
     pub fn IsWindow(hWnd: HWND) -> BOOL;
@@ -1006,7 +1039,83 @@ pub unsafe fn write_clipboard_text(owner: HWND, text: &str) -> bool {
     }
 }
 
-/// Resolves executable filename (e.g. `winword.exe`) for `hwnd` using dynamic `QueryFullProcessImageNameW`.
+type QueryFullProcessImageNameFn = unsafe extern "system" fn(usize, u32, LPWSTR, *mut u32) -> BOOL;
+
+static QUERY_FULL_PROCESS_IMAGE_NAME: std::sync::OnceLock<Option<QueryFullProcessImageNameFn>> =
+    std::sync::OnceLock::new();
+
+unsafe fn cached_query_full_process_image_name() -> Option<QueryFullProcessImageNameFn> {
+    *QUERY_FULL_PROCESS_IMAGE_NAME.get_or_init(|| {
+        let k32 = to_wide("kernel32.dll");
+        let h_k32 = GetModuleHandleW(k32.as_ptr());
+        if h_k32 == 0 {
+            return None;
+        }
+        let proc = GetProcAddress(h_k32, b"QueryFullProcessImageNameW\0".as_ptr());
+        if proc.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut c_void, QueryFullProcessImageNameFn>(proc))
+        }
+    })
+}
+
+unsafe fn query_pid_basename(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let query_fn = cached_query_full_process_image_name()?;
+    let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if hproc == 0 {
+        return None;
+    }
+    let mut buf = [0u16; 512];
+    let mut sz = buf.len() as u32;
+    let mut name = None;
+    if query_fn(hproc, 0, buf.as_mut_ptr(), &mut sz) != 0 && sz > 0 {
+        let full = String::from_utf16_lossy(&buf[..sz as usize]);
+        if let Some(base) = std::path::Path::new(&full)
+            .file_name()
+            .and_then(|s| s.to_str())
+        {
+            name = Some(base.to_ascii_lowercase());
+        }
+    }
+    CloseHandle(hproc);
+    name
+}
+
+struct ChildPidSearch {
+    host_pid: u32,
+    found_pid: u32,
+}
+
+unsafe extern "system" fn find_distinct_child_pid(child: HWND, lparam: LPARAM) -> BOOL {
+    let state = &mut *(lparam as *mut ChildPidSearch);
+    let mut cpid: u32 = 0;
+    GetWindowThreadProcessId(child, &mut cpid);
+    if cpid != 0 && cpid != state.host_pid {
+        state.found_pid = cpid;
+        return FALSE; // Stop enumeration immediately
+    }
+    TRUE
+}
+
+pub unsafe fn get_window_class_name(hwnd: HWND) -> String {
+    if hwnd == 0 {
+        return String::new();
+    }
+    let mut buf = [0u16; 128];
+    let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    if len > 0 {
+        String::from_utf16_lossy(&buf[..len as usize])
+    } else {
+        String::new()
+    }
+}
+
+/// Resolves executable filename (e.g. `winword.exe`) for `hwnd` using a cached `QueryFullProcessImageNameW`
+/// pointer (zero `LoadLibraryW` per call), and unwraps `applicationframehost.exe` for UWP/Store windows.
 pub unsafe fn get_hwnd_process_basename(hwnd: HWND) -> Option<String> {
     if hwnd == 0 {
         return None;
@@ -1016,33 +1125,24 @@ pub unsafe fn get_hwnd_process_basename(hwnd: HWND) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if hproc == 0 {
-        return None;
-    }
-    let mut name = None;
-    let k32 = to_wide("kernel32.dll");
-    let h_k32 = LoadLibraryW(k32.as_ptr());
-    if h_k32 != 0 {
-        let proc = GetProcAddress(h_k32, b"QueryFullProcessImageNameW\0".as_ptr());
-        if !proc.is_null() {
-            let query_fn: unsafe extern "system" fn(usize, u32, LPWSTR, *mut u32) -> BOOL =
-                std::mem::transmute(proc);
-            let mut buf = [0u16; 512];
-            let mut sz = buf.len() as u32;
-            if query_fn(hproc, 0, buf.as_mut_ptr(), &mut sz) != 0 && sz > 0 {
-                let full = String::from_utf16_lossy(&buf[..sz as usize]);
-                if let Some(base) = std::path::Path::new(&full)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                {
-                    name = Some(base.to_ascii_lowercase());
-                }
+    let base = query_pid_basename(pid)?;
+    if base == "applicationframehost.exe" {
+        let mut search = ChildPidSearch {
+            host_pid: pid,
+            found_pid: 0,
+        };
+        EnumChildWindows(
+            hwnd,
+            find_distinct_child_pid,
+            &mut search as *mut ChildPidSearch as LPARAM,
+        );
+        if search.found_pid != 0 {
+            if let Some(child_base) = query_pid_basename(search.found_pid) {
+                return Some(child_base);
             }
         }
     }
-    CloseHandle(hproc);
-    name
+    Some(base)
 }
 
 /// Computes primary caret / focus screen rectangle for popup positioning.

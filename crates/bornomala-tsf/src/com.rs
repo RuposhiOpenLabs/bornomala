@@ -288,6 +288,7 @@ mod win_impl {
 
     struct TipRuntimeState {
         service: BornomalaTextService,
+        host_basename: Option<String>,
         thread_mgr: *mut ITfThreadMgr,
         client_id: TfClientId,
         thread_mgr_sink_cookie: DWORD,
@@ -301,15 +302,19 @@ mod win_impl {
 
     impl TipRuntimeState {
         fn new() -> Self {
+            let host_basename = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_ascii_lowercase()));
             let mut service = BornomalaTextService::new();
             let cfg = AppConfig::load();
-            service.sync_from_config(&cfg);
+            service.sync_from_config_for_process(&cfg, host_basename.as_deref());
             let mtime = AppConfig::default_path()
                 .metadata()
                 .and_then(|m| m.modified())
                 .ok();
             Self {
                 service,
+                host_basename,
                 thread_mgr: null_mut(),
                 client_id: TF_INVALID_COOKIE,
                 thread_mgr_sink_cookie: TF_INVALID_COOKIE,
@@ -335,16 +340,19 @@ mod win_impl {
             let path = AppConfig::default_path();
             if let Ok(meta) = path.metadata() {
                 if let Ok(mt) = meta.modified() {
-                    if self.last_cfg_mtime != Some(mt) || force {
+                    if self.last_cfg_mtime != Some(mt) {
                         self.last_cfg_mtime = Some(mt);
                         let cfg = AppConfig::load();
-                        self.service.sync_from_config(&cfg);
+                        self.service
+                            .sync_from_config_for_process(&cfg, self.host_basename.as_deref());
                         self.sync_yield_mutex();
                     }
                 }
-            } else if force {
+            } else if force && self.last_cfg_mtime.is_some() {
+                self.last_cfg_mtime = None;
                 let cfg = AppConfig::load();
-                self.service.sync_from_config(&cfg);
+                self.service
+                    .sync_from_config_for_process(&cfg, self.host_basename.as_deref());
                 self.sync_yield_mutex();
             }
         }

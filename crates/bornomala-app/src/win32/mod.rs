@@ -195,7 +195,7 @@ pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
 
         // 4. Create the Top Floating Toolbar
         let _tb = FloatingToolbar::create(hinst);
-        FloatingToolbar::set_scheme(initial_scheme);
+        FloatingToolbar::apply_scheme_visual(initial_scheme);
         FloatingToolbar::refresh_display();
 
         // 5. Respect user preference: Stay in System Tray or show floating toolbar
@@ -323,6 +323,13 @@ unsafe extern "system" fn main_event_wnd_proc(
 
         WM_BORNOMALA_CANCEL_COMPOSITION => {
             KeyboardHook::cancel_active_composition();
+            0
+        }
+
+        WM_BORNOMALA_SYNC_PER_APP => {
+            if KeyboardHook::on_per_app_sync_now() {
+                sync_tray_tooltip();
+            }
             0
         }
 

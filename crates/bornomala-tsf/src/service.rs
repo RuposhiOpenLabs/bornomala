@@ -42,12 +42,21 @@ impl BornomalaTextService {
     }
 
     /// Synchronize layout, digit mode, backspace mode, aliases, snippets, and active scheme
-    /// from persisted `AppConfig`.
+    /// from persisted `AppConfig`, applying any per-app rule for `host_process` if enabled.
     pub fn sync_from_config(&mut self, cfg: &AppConfig) {
+        self.sync_from_config_for_process(cfg, None);
+    }
+
+    pub fn sync_from_config_for_process(&mut self, cfg: &AppConfig, host_process: Option<&str>) {
         if let Some(scheme) = bornomala_engine::conveniences::app_profile::AppProfileManager::parse_scheme(&cfg.default_mode) {
             self.engine.set_scheme(scheme);
         }
         self.engine.apply_config(cfg);
+        if cfg.per_app_mode_switching {
+            if let Some(exe) = host_process {
+                self.engine.on_application_focus(exe);
+            }
+        }
     }
 
     /// Non-mutating check for `ITfKeyEventSink::OnTestKeyDown`.
@@ -149,5 +158,32 @@ impl BornomalaTextService {
             self.is_disabled_by_watchdog = true;
             eprintln!("[Bornomala Watchdog] Repeated failure threshold reached. Engine disabled for this host process.");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tsf_sync_respects_per_app_switching_for_process() {
+        let mut svc = BornomalaTextService::new();
+        let mut cfg = AppConfig::default();
+
+        // When OFF, winword.exe stays on default_mode (PassThrough)
+        cfg.per_app_mode_switching = false;
+        svc.sync_from_config_for_process(&cfg, Some("winword.exe"));
+        assert_eq!(svc.active_scheme(), InputScheme::PassThrough);
+
+        // When ON, host process profile takes effect immediately
+        cfg.per_app_mode_switching = true;
+        svc.sync_from_config_for_process(&cfg, Some("winword.exe"));
+        assert_eq!(svc.active_scheme(), InputScheme::ClassicAnsi);
+
+        svc.sync_from_config_for_process(&cfg, Some("notepad.exe"));
+        assert_eq!(svc.active_scheme(), InputScheme::Phonetic);
+
+        svc.sync_from_config_for_process(&cfg, Some("chrome.exe"));
+        assert_eq!(svc.active_scheme(), InputScheme::PassThrough);
     }
 }

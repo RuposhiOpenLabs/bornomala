@@ -17,7 +17,17 @@ impl Default for AppProfileManager {
 }
 
 impl AppProfileManager {
-    pub fn new(default_scheme: InputScheme) -> Self {
+    fn normalize_app_key(app_name: &str) -> String {
+        let trimmed = app_name.trim();
+        let base = trimmed
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(trimmed)
+            .trim();
+        base.to_ascii_lowercase()
+    }
+
+    fn default_profiles() -> HashMap<String, InputScheme> {
         let mut profiles = HashMap::new();
         // Standard defaults when enabled: modern apps default to Unicode/Phonetic; DTP apps to ANSI
         profiles.insert("notepad.exe".to_string(), InputScheme::Phonetic);
@@ -26,10 +36,13 @@ impl AppProfileManager {
         profiles.insert("illustrator.exe".to_string(), InputScheme::ClassicAnsi);
         profiles.insert("photoshop.exe".to_string(), InputScheme::ClassicAnsi);
         profiles.insert("indesign.exe".to_string(), InputScheme::ClassicAnsi);
+        profiles
+    }
 
+    pub fn new(default_scheme: InputScheme) -> Self {
         Self {
             enabled: false, // Explicitly OFF by default per user setting
-            profiles,
+            profiles: Self::default_profiles(),
             default_scheme,
         }
     }
@@ -50,12 +63,34 @@ impl AppProfileManager {
         self.default_scheme = scheme;
     }
 
-    /// Apply serialized per-app overrides (`"winword.exe" => "ansi"`, etc.).
+    /// Rebuilds per-app profiles from built-in defaults plus serialized overrides
+    /// (`"winword.exe" => "ansi"`, etc.), clearing any overrides removed by the user.
     pub fn apply_overrides(&mut self, overrides: &HashMap<String, String>) {
+        self.profiles = Self::default_profiles();
         for (app, mode) in overrides {
-            if let Some(scheme) = Self::parse_scheme(mode) {
-                self.profiles.insert(app.trim().to_ascii_lowercase(), scheme);
+            let key = Self::normalize_app_key(app);
+            if key.is_empty() {
+                continue;
             }
+            if let Some(scheme) = Self::parse_scheme(mode) {
+                self.profiles.insert(key, scheme);
+            }
+        }
+    }
+
+    fn lookup_explicit_profile(&self, app_name: &str) -> Option<InputScheme> {
+        let key = Self::normalize_app_key(app_name);
+        if key.is_empty() {
+            return None;
+        }
+        if let Some(&explicit) = self.profiles.get(&key) {
+            return Some(explicit);
+        }
+        if let Some(stem) = key.strip_suffix(".exe") {
+            self.profiles.get(stem).copied()
+        } else {
+            let with_exe = format!("{key}.exe");
+            self.profiles.get(&with_exe).copied()
         }
     }
 
@@ -71,10 +106,7 @@ impl AppProfileManager {
 
     /// Retrieve the preferred scheme for an application.
     pub fn get_scheme_for_app(&self, app_name: &str) -> InputScheme {
-        let key = app_name.trim().to_ascii_lowercase();
-        self.profiles
-            .get(&key)
-            .copied()
+        self.lookup_explicit_profile(app_name)
             .unwrap_or(self.default_scheme)
     }
 
@@ -83,17 +115,14 @@ impl AppProfileManager {
         if !self.enabled {
             return None;
         }
-        let key = app_name.trim().to_ascii_lowercase();
-        if let Some(&explicit) = self.profiles.get(&key) {
-            Some(explicit)
-        } else {
-            Some(self.default_scheme)
-        }
+        Some(self.get_scheme_for_app(app_name))
     }
 
-    /// Update preferred scheme for an application.
+    /// Update preferred scheme for an application (used both for explicit rules and in-session remembering).
     pub fn set_scheme_for_app(&mut self, app_name: String, scheme: InputScheme) {
-        let key = app_name.trim().to_ascii_lowercase();
-        self.profiles.insert(key, scheme);
+        let key = Self::normalize_app_key(&app_name);
+        if !key.is_empty() {
+            self.profiles.insert(key, scheme);
+        }
     }
 }

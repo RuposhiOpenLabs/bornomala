@@ -9,7 +9,7 @@ use bornomala_engine::{
     convert_digits_smart, number_to_words_auto, AppConfig, BanglaConverter, BornomalaEngine,
     InputScheme, KeyEvent, TextEdit,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 const ID_HOTKEY_F12: i32 = 1;
@@ -87,11 +87,14 @@ fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
 
 static mut HOOK_HANDLE: HHOOK = 0;
 static mut MOUSE_HOOK_HANDLE: HHOOK = 0;
+static mut PER_APP_EVENT_HOOK: HWINEVENTHOOK = 0;
 static mut MAIN_MSG_HWND: HWND = 0;
 static mut LAST_TARGET_HWND: HWND = 0;
 static mut GLOBAL_ENGINE: Option<Mutex<BornomalaEngine>> = None;
+static LAST_FG_HWND: AtomicUsize = AtomicUsize::new(0);
 static LAST_FG_EXE: Mutex<Option<String>> = Mutex::new(None);
 static PER_APP_SWITCHING_ENABLED: AtomicBool = AtomicBool::new(false);
+static PER_APP_SYNC_BUSY: AtomicBool = AtomicBool::new(false);
 static TRANSFORM_BUSY: AtomicBool = AtomicBool::new(false);
 
 fn tsf_composition_active() -> bool {
@@ -171,7 +174,7 @@ impl KeyboardHook {
             // Install low-level keyboard and mouse hooks
             HOOK_HANDLE = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_keyboard_proc, hinstance, 0);
             MOUSE_HOOK_HANDLE = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, hinstance, 0);
-            SetTimer(hwnd, TIMER_ID_PER_APP_WATCH, 250, None);
+            Self::sync_per_app_watchers(hwnd, cfg.per_app_mode_switching);
             super::osd::arm();
         }
     }
@@ -260,6 +263,69 @@ impl KeyboardHook {
                     engine.apply_config(&cfg);
                 }
             }
+
+            Self::sync_per_app_watchers(hwnd, cfg.per_app_mode_switching);
+            if cfg.per_app_mode_switching {
+                PostMessageW(hwnd, WM_BORNOMALA_SYNC_PER_APP, 0, 0);
+            }
+        }
+    }
+
+    /// Synchronizes a manual scheme selection (hotkey or menu click) into `GLOBAL_ENGINE`
+    /// and remembers the choice for the currently active app when Per-App Switching is enabled.
+    pub fn on_manual_scheme_change(scheme: InputScheme) {
+        unsafe {
+            let fg_exe = if PER_APP_SWITCHING_ENABLED.load(Ordering::Relaxed) {
+                let cached = LAST_FG_EXE.lock().ok().and_then(|g| g.clone());
+                if cached.is_some() {
+                    cached
+                } else {
+                    resolve_external_app_exe(GetForegroundWindow()).0
+                }
+            } else {
+                None
+            };
+
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(mut engine) = engine_mutex.lock() {
+                    engine.interrupt_composition();
+                    engine.set_scheme(scheme);
+                    if let Some(ref exe) = fg_exe {
+                        engine.record_scheme_for_app_if_enabled(exe, scheme);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn sync_per_app_watchers(hwnd: HWND, enabled: bool) {
+        LAST_FG_HWND.store(0, Ordering::SeqCst);
+        if let Ok(mut guard) = LAST_FG_EXE.lock() {
+            *guard = None;
+        }
+        if enabled {
+            if PER_APP_EVENT_HOOK == 0 {
+                PER_APP_EVENT_HOOK = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    0,
+                    per_app_win_event_proc,
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+            }
+            if hwnd != 0 {
+                SetTimer(hwnd, TIMER_ID_PER_APP_WATCH, 750, None);
+            }
+        } else {
+            if hwnd != 0 {
+                KillTimer(hwnd, TIMER_ID_PER_APP_WATCH);
+            }
+            if PER_APP_EVENT_HOOK != 0 {
+                UnhookWinEvent(PER_APP_EVENT_HOOK);
+                PER_APP_EVENT_HOOK = 0;
+            }
         }
     }
 
@@ -337,22 +403,60 @@ impl KeyboardHook {
         Self::cancel_active_composition();
     }
 
-    /// Checks foreground process when Per-App Automatic Mode Switching is ON (default OFF).
-    /// Returns true if active typing scheme changed.
+    /// Periodic fallback check for Per-App Automatic Mode Switching.
+    /// Exits in one atomic load when foreground `HWND` has not changed (zero kernel queries).
     pub fn on_timer_per_app_watch() -> bool {
         if !PER_APP_SWITCHING_ENABLED.load(Ordering::Relaxed) {
             return false;
         }
+        let fg = unsafe { GetForegroundWindow() };
+        Self::on_per_app_focus_event(fg, false)
+    }
+
+    /// Forces an immediate Per-App focus evaluation (used right after enabling Per-App or saving Settings).
+    pub fn on_per_app_sync_now() -> bool {
+        if !PER_APP_SWITCHING_ENABLED.load(Ordering::Relaxed) {
+            return false;
+        }
+        let fg = unsafe { GetForegroundWindow() };
+        Self::on_per_app_focus_event(fg, true)
+    }
+
+    /// Handles foreground window focus changes (via `SetWinEventHook` or safety timer).
+    /// Releases `GLOBAL_ENGINE` lock BEFORE updating UI/toolbar/OSD so it can never deadlock.
+    pub fn on_per_app_focus_event(hwnd: HWND, force: bool) -> bool {
+        if !PER_APP_SWITCHING_ENABLED.load(Ordering::Relaxed) || hwnd == 0 {
+            return false;
+        }
+        if PER_APP_SYNC_BUSY
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        struct SyncGuard;
+        impl Drop for SyncGuard {
+            fn drop(&mut self) {
+                PER_APP_SYNC_BUSY.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = SyncGuard;
+
         unsafe {
-            let fg = GetForegroundWindow();
-            let Some(exe) = get_hwnd_process_basename(fg) else {
-                return false;
-            };
-            if exe == "bornomala.exe" {
+            if !force && hwnd == LAST_FG_HWND.load(Ordering::Relaxed) {
                 return false;
             }
+
+            let (exe_opt, should_cache_hwnd) = resolve_external_app_exe(hwnd);
+            if should_cache_hwnd {
+                LAST_FG_HWND.store(hwnd, Ordering::Relaxed);
+            }
+            let Some(exe) = exe_opt else {
+                return false;
+            };
+
             let changed_app = if let Ok(mut guard) = LAST_FG_EXE.lock() {
-                if guard.as_deref() == Some(exe.as_str()) {
+                if !force && guard.as_deref() == Some(exe.as_str()) {
                     false
                 } else {
                     *guard = Some(exe.clone());
@@ -364,15 +468,31 @@ impl KeyboardHook {
             if !changed_app {
                 return false;
             }
-            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+
+            // Lock engine briefly, evaluate per-app profile, and DROP guard before updating UI
+            let switched_scheme: Option<InputScheme> = if let Some(ref engine_mutex) = GLOBAL_ENGINE {
                 if let Ok(mut engine) = engine_mutex.lock() {
-                    if engine.on_application_focus(&exe) {
-                        let new_scheme = engine.active_scheme();
-                        super::candidate_window::CandidateWindow::hide();
-                        FloatingToolbar::set_scheme(new_scheme);
-                        return true;
+                    let toolbar_scheme = FloatingToolbar::get_scheme();
+                    if engine.active_scheme() != toolbar_scheme {
+                        engine.set_scheme(toolbar_scheme);
                     }
+                    if engine.on_application_focus(&exe) {
+                        engine.interrupt_composition();
+                        Some(engine.active_scheme())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
                 }
+            } else {
+                None
+            };
+
+            if let Some(new_scheme) = switched_scheme {
+                super::candidate_window::CandidateWindow::hide();
+                FloatingToolbar::apply_scheme_visual(new_scheme);
+                return true;
             }
         }
         false
@@ -485,7 +605,7 @@ impl KeyboardHook {
 
     pub fn cleanup(hwnd: HWND) {
         unsafe {
-            KillTimer(hwnd, TIMER_ID_PER_APP_WATCH);
+            Self::sync_per_app_watchers(hwnd, false);
             if HOOK_HANDLE != 0 {
                 UnhookWindowsHookEx(HOOK_HANDLE);
                 HOOK_HANDLE = 0;
@@ -498,6 +618,69 @@ impl KeyboardHook {
                 UnregisterHotKey(hwnd, id);
             }
         }
+    }
+}
+
+unsafe fn resolve_external_app_exe(hwnd: HWND) -> (Option<String>, bool) {
+    if hwnd == 0 {
+        return (None, false);
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 || pid == GetCurrentProcessId() {
+        return (None, false);
+    }
+    let cls = get_window_class_name(hwnd);
+    if matches!(
+        cls.as_str(),
+        "#32768"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "MultitaskingViewFrame"
+            | "TaskSwitchingWnd"
+            | "TaskListThumbnailWnd"
+    ) {
+        return (None, true);
+    }
+    let Some(exe) = get_hwnd_process_basename(hwnd) else {
+        // Cache HWND even on elevated/protected OpenProcess failure so we don't spin every timer tick
+        return (None, true);
+    };
+    if exe == "applicationframehost.exe" {
+        // UWP child CoreWindow may finish attaching slightly after frame creation; re-check cleanly
+        return (Some(exe), false);
+    }
+    if matches!(
+        exe.as_str(),
+        "bornomala.exe"
+            | "searchhost.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellexperiencehost.exe"
+            | "lockapp.exe"
+    ) {
+        return (None, true);
+    }
+    (Some(exe), true)
+}
+
+unsafe extern "system" fn per_app_win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _id_thread: u32,
+    _time: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND {
+        return;
+    }
+    let fg = GetForegroundWindow();
+    let target = if fg != 0 { fg } else { hwnd };
+    if KeyboardHook::on_per_app_focus_event(target, false) {
+        super::sync_tray_tooltip();
     }
 }
 

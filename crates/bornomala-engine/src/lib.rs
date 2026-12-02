@@ -602,6 +602,15 @@ impl BornomalaEngine {
         false
     }
 
+    /// Remembers a user-initiated scheme change for `app_name` during the active session
+    /// whenever Per-App Mode Switching is enabled.
+    pub fn record_scheme_for_app_if_enabled(&mut self, app_name: &str, scheme: InputScheme) {
+        if self.app_profiles.is_enabled() && !app_name.trim().is_empty() {
+            self.app_profiles
+                .set_scheme_for_app(app_name.to_string(), scheme);
+        }
+    }
+
     /// Lightweight non-mutating check for whether `event` should be intercepted
     /// (used by TSF `ITfKeyEventSink::OnTestKeyDown`).
     pub fn should_consume_key_preview(&self, event: &KeyEvent) -> bool {
@@ -668,6 +677,30 @@ mod phase1_tests {
         engine.apply_config(&cfg);
         assert!(engine.on_application_focus("winword.exe"));
         assert_eq!(engine.active_scheme(), InputScheme::ClassicAnsi);
+
+        // Switching to unconfigured chrome.exe restores default_mode (PassThrough)
+        assert!(engine.on_application_focus("chrome.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::PassThrough);
+
+        // Manual switch inside Chrome is remembered across app switches
+        engine.set_scheme(InputScheme::Phonetic);
+        engine.record_scheme_for_app_if_enabled("chrome.exe", InputScheme::Phonetic);
+        assert!(engine.on_application_focus("code.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::PassThrough);
+        assert!(engine.on_application_focus("chrome.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::Phonetic);
+
+        // Saving Settings without an old override removes that override cleanly
+        cfg.app_profile_overrides
+            .insert("slack".to_string(), "unicode".to_string());
+        engine.apply_config(&cfg);
+        assert!(engine.on_application_focus("slack.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::ClassicUnicode);
+
+        cfg.app_profile_overrides.remove("slack");
+        engine.apply_config(&cfg);
+        assert!(engine.on_application_focus("slack.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::PassThrough);
     }
 
     #[test]

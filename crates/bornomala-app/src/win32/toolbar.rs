@@ -164,15 +164,20 @@ impl FloatingToolbar {
         unsafe { TOOLBAR_HWND }
     }
 
-    pub fn set_scheme(scheme: InputScheme) {
-        let code = match scheme {
+    fn scheme_to_code(scheme: InputScheme) -> u32 {
+        match scheme {
             InputScheme::ClassicUnicode => 0,
             InputScheme::ClassicAnsi => 1,
             InputScheme::Phonetic => 2,
             InputScheme::PassThrough => 3,
-        };
+        }
+    }
+
+    /// Updates only the visual floating toolbar badge and OSD toast without touching `GLOBAL_ENGINE`.
+    /// Safe to invoke after releasing the engine lock (prevents lock re-entrancy / deadlocks).
+    pub fn apply_scheme_visual(scheme: InputScheme) {
+        let code = Self::scheme_to_code(scheme);
         let prev = CURRENT_SCHEME.swap(code, Ordering::SeqCst);
-        super::hook::KeyboardHook::cancel_active_composition();
         if prev != code {
             super::osd::show_mode_toast(scheme);
         }
@@ -181,6 +186,14 @@ impl FloatingToolbar {
                 InvalidateRect(TOOLBAR_HWND, std::ptr::null(), TRUE);
             }
         }
+    }
+
+    /// Applies a user-initiated scheme change, syncing `GLOBAL_ENGINE`, hiding any active candidate
+    /// popup, updating per-app session memory, and refreshing the floating bar & OSD.
+    pub fn set_scheme(scheme: InputScheme) {
+        super::hook::KeyboardHook::on_manual_scheme_change(scheme);
+        super::candidate_window::CandidateWindow::hide();
+        Self::apply_scheme_visual(scheme);
     }
 
     pub fn get_scheme() -> InputScheme {
