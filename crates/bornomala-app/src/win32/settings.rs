@@ -833,6 +833,9 @@ unsafe extern "system" fn settings_wnd_proc(
             // ==============================================================
             mk_lbl(3, 24, 108, 450, 20, "১. স্বয়ংক্রিয় আপডেট ও পরিবর্তনসমূহ:", true);
             mk_chk(28, 136, 420, "চালু করার সময় স্বয়ংক্রিয়ভাবে নতুন ভার্সন পরীক্ষা করুন", ID_CHK_AUTO_UPDATE, config.auto_check_updates);
+            if is_msix_packaged() {
+                EnableWindow(GetDlgItem(hwnd, ID_CHK_AUTO_UPDATE as i32), FALSE);
+            }
 
             let btn_up = CreateWindowExW(
                 0,
@@ -1272,7 +1275,9 @@ unsafe extern "system" fn settings_wnd_proc(
                     config.auto_check_updates = get_check(hwnd, ID_CHK_AUTO_UPDATE);
 
                     let _ = config.save();
-                    config.apply_autostart_registry();
+                    if !is_msix_packaged() {
+                        config.apply_autostart_registry();
+                    }
                     WinTheme::init_from_config(&config);
                     super::broadcast_theme_reload();
                     super::hook::KeyboardHook::reload_config(super::get_main_hwnd());

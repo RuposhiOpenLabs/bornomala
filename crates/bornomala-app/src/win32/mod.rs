@@ -216,8 +216,8 @@ pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
             PostMessageW(hwnd, WM_BORNOMALA_OPEN_CHANGELOG, post_up_val, 0);
         }
 
-        // 6. Start asynchronous background GitHub update check if enabled
-        if cfg.auto_check_updates {
+        // 6. Start asynchronous background GitHub update check if enabled (skipped in Store MSIX builds)
+        if cfg.auto_check_updates && !is_msix_packaged() {
             updater::init_update_checker(env!("CARGO_PKG_VERSION"));
         }
 

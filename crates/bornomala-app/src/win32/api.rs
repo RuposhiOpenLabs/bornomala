@@ -1085,6 +1085,30 @@ unsafe fn query_pid_basename(pid: u32) -> Option<String> {
     name
 }
 
+static IS_MSIX_PACKAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Returns true when running inside a Windows MSIX/AppX identity (Microsoft Store builds),
+/// resolved dynamically from `kernel32!GetCurrentPackageFullName`.
+pub fn is_msix_packaged() -> bool {
+    *IS_MSIX_PACKAGED.get_or_init(|| unsafe {
+        let k32 = to_wide("kernel32.dll");
+        let h_k32 = GetModuleHandleW(k32.as_ptr());
+        if h_k32 == 0 {
+            return false;
+        }
+        let proc = GetProcAddress(h_k32, b"GetCurrentPackageFullName\0".as_ptr());
+        if proc.is_null() {
+            return false;
+        }
+        type GetCurrentPackageFullNameFn = unsafe extern "system" fn(*mut u32, LPWSTR) -> i32;
+        let get_pkg: GetCurrentPackageFullNameFn = std::mem::transmute(proc);
+        let mut len: u32 = 0;
+        let rc = get_pkg(&mut len, std::ptr::null_mut());
+        // 0 = ERROR_SUCCESS, 122 = ERROR_INSUFFICIENT_BUFFER, 15700 = APPMODEL_ERROR_NO_PACKAGE
+        rc == 0 || rc == 122
+    })
+}
+
 struct ChildPidSearch {
     host_pid: u32,
     found_pid: u32,

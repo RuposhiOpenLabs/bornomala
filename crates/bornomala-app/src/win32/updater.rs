@@ -33,6 +33,9 @@ pub enum PromptAction {
 }
 
 pub fn init_update_checker(current_version: &str) {
+    if is_msix_packaged() {
+        return;
+    }
     let ver = current_version.to_string();
     std::thread::spawn(move || {
         // Wait 4 seconds after app launch before checking GitHub releases in the background
@@ -42,6 +45,21 @@ pub fn init_update_checker(current_version: &str) {
 }
 
 pub fn trigger_manual_update_check(current_version: &str) {
+    if is_msix_packaged() {
+        unsafe {
+            let msg = format!(
+                "আপনি বর্ণমালার Microsoft Store সংস্করণ (v{}) ব্যবহার করছেন।\nMicrosoft Store থেকেই নতুন আপডেট স্বয়ংক্রিয়ভাবে পাওয়া যাবে।",
+                current_version
+            );
+            MessageBoxW(
+                0,
+                to_wide(&msg).as_ptr(),
+                to_wide("বর্ণমালা আপডেট (Microsoft Store)").as_ptr(),
+                0x00000040,
+            );
+        }
+        return;
+    }
     let ver = current_version.to_string();
     std::thread::spawn(move || {
         check_for_updates(&ver, true);

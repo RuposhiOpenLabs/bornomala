@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] - 2026-12-02
+
+### Release v1.1.0 — TSF, Layouts, Smart Memory v2, Quick Calculator & Per-App Fix
+
+#### Added
+* **Microsoft Store MSIX & Store-Runtime Support:** Added dynamic MSIX package detection (`is_msix_packaged`), disabled external GitHub self-updater inside Store builds, generated Store logo assets (`msix/Assets/`), manifest template (`msix/AppxManifest.xml.template`), Packaging script (`scripts/build_msix.ps1`), release workflow (`.github/workflows/release.yml`), and bilingual `PRIVACY.md`.
+* **Additional Keyboard Layouts & Custom Importer:** Added `UniJoy`, `National (Jatiya)`, and `Probhat` layouts alongside `Classic Unicode` and `SutonnyMJ ANSI`, plus Settings `.json` custom layout import.
+* **Inline Quick Calculator (`<expr>= + Enter`):** Evaluate English or Bangla math expressions inline across apps (e.g. `125*8= + Enter` ➔ `1000`, `৪২০+৮০= + Enter` ➔ `৫০০`) with NumPad support.
+* **Smart Phonetic Word Learning v2 (`BORNMEM2`):** Time-decayed frequency + recency ranking, `(prev_word, roman)` bigram context learning, Backspace self-correction signals, fuzzy stem matching, encrypted persistence, and Settings reset button.
+* **Script-Aware Plain Kothay (`Ctrl+Alt+W`) & Quick Transform Hotkeys:** English digits (`420`) ➔ `"Four Hundred Twenty"` and Bangla digits (`৪২০`) ➔ `"চারশত বিশ"` (joined `শত`, optional currency checkbox in Converter); plus configurable Banglish ➔ Bangla (`Ctrl+Alt+P`) and smart digit toggle `0-9` ⇄ `০-৯` (`Ctrl+Alt+D`).
+* **Mode-Switch OSD Toast & Converter Live Stats:** Click-through non-activating mode-switch pill OSD (`show_mode_switch_osd`), live word/char/sentence/line counters in Converter, and 25 logo-themed SVG icons across collapsible tray/toolbar menus.
+* **Snippet & Bangla Date Picker (`Ctrl+;`), Dark / High-Contrast Themes, Batch Document Converter, & Native Windows TSF COM (`x64`/`x86`):** Full `bornomala_tsf.dll` WOW6432Node registration, one-time post-update changelog dialog, and custom Win10/11 title bar chrome.
+
+#### Fixed
+* **Per-App Auto-Mode Switch Deadlock & Lag:** Eliminated self-deadlock on `GLOBAL_ENGINE` mutex and 250ms `LoadLibraryW("kernel32.dll")` polling leak on the hook thread; replaced with event-driven `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)`, UWP `ApplicationFrameHost.exe` unwrapping, per-app session retention, and TSF host-process alignment.
+* **Inline Shortcut Simplification:** Removed `=== + Enter` inline Kothay macro in favor of `Ctrl+Alt+W` while keeping inline `<expr>= + Enter` calculator active.
+
+---
+
 ## [1.0.1] - 2026-11-24
 
 ### Release v1.0.1 (Production Release)

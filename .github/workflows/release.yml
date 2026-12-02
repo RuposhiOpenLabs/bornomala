@@ -1,0 +1,159 @@
+name: Release GitHub & MS Store MSIX
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.1.0)"
+        required: true
+        default: "1.1.0"
+      publish_github_release:
+        description: "Publish GitHub Release immediately (manual trigger)"
+        type: boolean
+        default: false
+      msix_identity_name:
+        description: "Partner Center Identity Name (optional override)"
+        required: false
+        default: ""
+      msix_publisher:
+        description: "Partner Center Identity Publisher CN=... (optional override)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-github-release:
+    name: Build Installer, Portable ZIP & Release Notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ github.event.inputs.version }}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchains
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, i686-pc-windows-gnu
+
+      - name: Install MinGW, NSIS & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 nsis zip
+
+      - name: Run Workspace Tests & Spec Vector Checks
+        run: |
+          cargo test --workspace
+          cargo run -p bornomala-spec-tools
+
+      - name: Build Windows Installer & Portable ZIP
+        run: |
+          chmod +x scripts/package_release.sh
+          ./scripts/package_release.sh "${{ steps.meta.outputs.version }}"
+
+      - name: Upload Windows Binaries for MSIX Job
+        uses: actions/upload-artifact@v4
+        with:
+          name: bornomala-win-bins
+          path: |
+            target/x86_64-pc-windows-gnu/release/bornomala.exe
+            target/x86_64-pc-windows-gnu/release/bornomala-cli.exe
+            target/x86_64-pc-windows-gnu/release/bornomala_tsf.dll
+            target/i686-pc-windows-gnu/release/bornomala_tsf.dll
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bornomala-github-release-v${{ steps.meta.outputs.version }}
+          path: |
+            target/release-dist/Bornomala-Setup-v${{ steps.meta.outputs.version }}.exe
+            target/release-dist/Bornomala-v${{ steps.meta.outputs.version }}-portable-windows-x64.zip
+            target/release-dist/SHA256SUMS.txt
+            target/release-dist/RELEASE_NOTES_v${{ steps.meta.outputs.version }}.md
+
+      - name: Create / Update GitHub Release
+        if: github.ref_type == 'tag' || inputs.publish_github_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: Bornomala (বর্ণমালা) v${{ steps.meta.outputs.version }}
+          body_path: target/release-dist/RELEASE_NOTES_v${{ steps.meta.outputs.version }}.md
+          files: |
+            target/release-dist/Bornomala-Setup-v${{ steps.meta.outputs.version }}.exe
+            target/release-dist/Bornomala-v${{ steps.meta.outputs.version }}-portable-windows-x64.zip
+            target/release-dist/SHA256SUMS.txt
+
+  build-msix-store:
+    name: Build Microsoft Store MSIX Package
+    needs: build-github-release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled Windows binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: bornomala-win-bins
+          path: staged-bins
+
+      - name: Normalize downloaded binaries layout
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "target\x86_64-pc-windows-gnu\release" | Out-Null
+          New-Item -ItemType Directory -Force -Path "target\i686-pc-windows-gnu\release" | Out-Null
+          $x64Exe = Get-ChildItem -Path "staged-bins" -Filter "bornomala.exe" -Recurse | Select-Object -First 1 -ExpandProperty DirectoryName
+          $x86Dll = Get-ChildItem -Path "staged-bins" -Filter "bornomala_tsf.dll" -Recurse | Where-Object { $_.FullName -match "i686" } | Select-Object -First 1 -ExpandProperty FullName
+          Copy-Item (Join-Path $x64Exe "bornomala.exe") "target\x86_64-pc-windows-gnu\release\" -Force
+          Copy-Item (Join-Path $x64Exe "bornomala-cli.exe") "target\x86_64-pc-windows-gnu\release\" -Force
+          Copy-Item (Join-Path $x64Exe "bornomala_tsf.dll") "target\x86_64-pc-windows-gnu\release\" -Force
+          if ($x86Dll) {
+            Copy-Item $x86Dll "target\i686-pc-windows-gnu\release\bornomala_tsf.dll" -Force
+          }
+
+      - name: Build unsigned Store MSIX (when Partner Center Identity is configured)
+        shell: pwsh
+        env:
+          INPUT_ID_NAME: ${{ inputs.msix_identity_name }}
+          INPUT_PUBLISHER: ${{ inputs.msix_publisher }}
+          SECRET_ID_NAME: ${{ secrets.MSSTORE_IDENTITY_NAME }}
+          SECRET_PUBLISHER: ${{ secrets.MSSTORE_PUBLISHER_ID }}
+          SECRET_PUBLISHER_DISPLAY: ${{ secrets.MSSTORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $idName = if ($env:INPUT_ID_NAME) { $env:INPUT_ID_NAME } else { $env:SECRET_ID_NAME }
+          $pub = if ($env:INPUT_PUBLISHER) { $env:INPUT_PUBLISHER } else { $env:SECRET_PUBLISHER }
+          if ([string]::IsNullOrWhiteSpace($idName) -or [string]::IsNullOrWhiteSpace($pub)) {
+            Write-Host "::notice::Skipping MSIX pack — set secrets MSSTORE_IDENTITY_NAME & MSSTORE_PUBLISHER_ID (or workflow_dispatch inputs) first."
+            exit 0
+          }
+          $pubDisp = if ([string]::IsNullOrWhiteSpace($env:SECRET_PUBLISHER_DISPLAY)) { "Ruposhi Open Labs" } else { $env:SECRET_PUBLISHER_DISPLAY }
+          $msixVer = "${{ needs.build-github-release.outputs.version }}.0"
+          .\scripts\build_msix.ps1 `
+            -IdentityName $idName `
+            -Publisher $pub `
+            -PublisherDisplayName $pubDisp `
+            -Version $msixVer
+
+      - name: Upload Microsoft Store MSIX Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bornomala-msstore-msix-v${{ needs.build-github-release.outputs.version }}
+          if-no-files-found: ignore
+          path: target/msix/*.msix

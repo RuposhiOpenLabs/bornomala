@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap4="http://schemas.microsoft.com/appx/manifest/uap/windows10/4"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap4 desktop rescap">
+
+  <Identity
+    Name="{{IDENTITY_NAME}}"
+    Publisher="{{IDENTITY_PUBLISHER}}"
+    Version="{{VERSION}}"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Bornomala (বর্ণমালা)</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="BornomalaApp"
+      Executable="bornomala.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Bornomala (বর্ণমালা)"
+        Description="100% offline, open-source Bangla typing suite and bidirectional Unicode/Bijoy ANSI converter."
+        BackgroundColor="#066A4A"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+      </uap:VisualElements>
+
+      <Extensions>
+        <desktop:Extension
+          Category="windows.startupTask"
+          Executable="bornomala.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask
+            TaskId="BornomalaStartupTask"
+            Enabled="false"
+            DisplayName="Bornomala (বর্ণমালা)" />
+        </desktop:Extension>
+
+        <!--
+          Optional global per-user font auto-registration on MSIX install:
+          Partner Center requires publisher whitelist approval via https://aka.ms/storesupport
+          for `windows.sharedFonts`. Uncomment after your account is approved.
+          (Without this extension, all 10 fonts are still bundled in `fonts\` and installable
+           per-user in one click from Bornomala Settings -> Theme & Fonts.)
+        -->
+        <!--
+        <uap4:Extension Category="windows.sharedFonts">
+          <uap4:SharedFonts>
+            <uap4:Font File="fonts\Nikosh.ttf" />
+            <uap4:Font File="fonts\NikoshBAN.ttf" />
+            <uap4:Font File="fonts\NikoshGrameen.ttf" />
+            <uap4:Font File="fonts\NikoshLight.ttf" />
+            <uap4:Font File="fonts\NikoshLightBan.ttf" />
+            <uap4:Font File="fonts\SutonnyMJ Regular.ttf" />
+            <uap4:Font File="fonts\AdorshoLipi_20-07-2007.ttf" />
+            <uap4:Font File="fonts\Bangla.ttf" />
+            <uap4:Font File="fonts\SumiBrush-Regular.ttf" />
+            <uap4:Font File="fonts\SumiBrush-Bold.ttf" />
+          </uap4:SharedFonts>
+        </uap4:Extension>
+        -->
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
