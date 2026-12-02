@@ -1,5 +1,7 @@
 use crate::events::{EngineAction, KeyEvent, Suggestion, TextEdit};
-use bornomala_phonetic::PhoneticEngine as CorePhoneticEngine;
+use bornomala_phonetic::{
+    apply_digit_mode, PhoneticEngine as CorePhoneticEngine, PhoneticQueryOptions, SuggestionSource,
+};
 
 /// Avro-compatible Phonetic Transliteration Engine for Bornomala.
 /// Wraps `bornomala_phonetic::PhoneticEngine` and manages live composition state,
@@ -12,7 +14,10 @@ pub struct PhoneticEngine {
     navigated_candidates: bool,
     auto_dari: bool,
     enable_suggestions: bool,
+    bangla_digits: bool,
+    enable_aliases: bool,
     current_suggestions: Vec<String>,
+    current_sources: Vec<SuggestionSource>,
 }
 
 impl Default for PhoneticEngine {
@@ -28,6 +33,7 @@ impl std::fmt::Debug for PhoneticEngine {
             .field("last_preview_char_count", &self.last_preview_char_count)
             .field("selected_candidate_idx", &self.selected_candidate_idx)
             .field("navigated_candidates", &self.navigated_candidates)
+            .field("bangla_digits", &self.bangla_digits)
             .finish()
     }
 }
@@ -41,7 +47,10 @@ impl PhoneticEngine {
             navigated_candidates: false,
             auto_dari: true,
             enable_suggestions: true,
+            bangla_digits: true,
+            enable_aliases: true,
             current_suggestions: Vec::new(),
+            current_sources: Vec::new(),
         }
     }
 
@@ -53,13 +62,38 @@ impl PhoneticEngine {
             navigated_candidates: false,
             auto_dari: true,
             enable_suggestions: true,
+            bangla_digits: true,
+            enable_aliases: true,
             current_suggestions: Vec::new(),
+            current_sources: Vec::new(),
         }
     }
 
     pub fn set_options(&mut self, auto_dari: bool, enable_suggestions: bool) {
         self.auto_dari = auto_dari;
         self.enable_suggestions = enable_suggestions;
+    }
+
+    pub fn set_extended_options(
+        &mut self,
+        auto_dari: bool,
+        enable_suggestions: bool,
+        bangla_digits: bool,
+        enable_aliases: bool,
+    ) {
+        self.auto_dari = auto_dari;
+        self.enable_suggestions = enable_suggestions;
+        self.bangla_digits = bangla_digits;
+        self.enable_aliases = enable_aliases;
+        self.core.set_enable_aliases(enable_aliases);
+    }
+
+    pub fn set_bangla_digits(&mut self, enabled: bool) {
+        self.bangla_digits = enabled;
+    }
+
+    pub fn bangla_digits(&self) -> bool {
+        self.bangla_digits
     }
 
     pub fn suggestions_enabled(&self) -> bool {
@@ -72,6 +106,7 @@ impl PhoneticEngine {
         self.selected_candidate_idx = 0;
         self.navigated_candidates = false;
         self.current_suggestions.clear();
+        self.current_sources.clear();
     }
 
     /// Commit any active inline preview without modifying the target editor buffer.
@@ -107,12 +142,47 @@ impl PhoneticEngine {
         &self.current_suggestions
     }
 
+    pub fn current_sources(&self) -> &[SuggestionSource] {
+        &self.current_sources
+    }
+
     pub fn transliterate(&self, input: &str) -> String {
-        self.core.transliterate_classic(input)
+        apply_digit_mode(&self.core.transliterate_classic(input), self.bangla_digits)
+    }
+
+    pub fn core_mut(&mut self) -> &mut CorePhoneticEngine {
+        &mut self.core
     }
 
     pub fn record_word_selection(&mut self, roman: &str, bangla: &str) {
         self.core.record_selection(roman, bangla);
+    }
+
+    /// Flip to next (`delta > 0`) or previous (`delta < 0`) page of 9 candidates while
+    /// updating the active inline preview cleanly.
+    pub fn switch_candidate_page(&mut self, delta: isize) -> EngineAction {
+        let len = self.current_suggestions.len();
+        if len <= 9 {
+            return EngineAction::pass_through();
+        }
+        let total_pages = (len + 8) / 9;
+        let cur_page = self.selected_candidate_idx / 9;
+        let next_page = ((cur_page as isize + delta).rem_euclid(total_pages as isize)) as usize;
+        self.selected_candidate_idx = (next_page * 9).min(len - 1);
+        self.navigated_candidates = true;
+        let new_preview = self.current_suggestions[self.selected_candidate_idx].clone();
+        let edit = TextEdit::ReplaceLast {
+            count: self.last_preview_char_count,
+            text: new_preview.clone(),
+        };
+        self.last_preview_char_count = new_preview.chars().count();
+        EngineAction {
+            edits: vec![edit],
+            composition: Some(new_preview),
+            suggestions: self.build_suggestion_list(),
+            status_message: None,
+            consumed: true,
+        }
     }
 
     /// Select candidate at specific index (0-based) and commit it.
@@ -181,10 +251,14 @@ impl PhoneticEngine {
             return EngineAction::pass_through();
         }
 
-        // Cursor navigation or Delete/Insert (always have ch == None) exits the current word cleanly and passes through
+        // Cursor navigation (except PgUp/PgDn when multi-page candidates are active) or Delete/Insert exits word cleanly
         if event.ch.is_none() && Self::is_navigation_or_edit_break_vk(event.key_code) {
-            self.commit_active_silently();
-            return EngineAction::pass_through();
+            if !((event.key_code == 0x21 || event.key_code == 0x22)
+                && self.current_suggestions.len() > 9)
+            {
+                self.commit_active_silently();
+                return EngineAction::pass_through();
+            }
         }
 
         // 1. Escape: Cancel composition and clear preview
@@ -250,6 +324,13 @@ impl PhoneticEngine {
                 status_message: None,
                 consumed: true,
             };
+        }
+
+        // 3b. PageUp / PageDown: Flip pages when candidate list exceeds 9 items
+        if (event.key_code == 0x21 || event.key_code == 0x22) && self.current_suggestions.len() > 9
+        {
+            let delta = if event.key_code == 0x22 { 1 } else { -1 };
+            return self.switch_candidate_page(delta);
         }
 
         // 4. Backspace: Edit active composition
@@ -379,7 +460,7 @@ impl PhoneticEngine {
                     let punct_str = if c == '.' && !self.auto_dari {
                         ".".to_string()
                     } else {
-                        self.core.transliterate_classic(&c.to_string())
+                        self.transliterate(&c.to_string())
                     };
 
                     let edit = TextEdit::ReplaceLast {
@@ -407,7 +488,7 @@ impl PhoneticEngine {
         if let Some(c) = event.ch {
             // Check if punctuation like '.' or '$' should convert even with empty buffer
             if (c == '.' && self.auto_dari) || c == '$' {
-                let converted = self.core.transliterate_classic(&c.to_string());
+                let converted = self.transliterate(&c.to_string());
                 if converted != c.to_string() {
                     return EngineAction::insert(converted);
                 }
@@ -421,14 +502,28 @@ impl PhoneticEngine {
         let buf = self.core.input_buffer();
         if buf.is_empty() {
             self.current_suggestions.clear();
+            self.current_sources.clear();
             return;
         }
-        self.current_suggestions =
-            self.core
-                .get_candidates_with_options(buf, self.auto_dari, self.enable_suggestions);
+        let detailed = self.core.get_detailed_candidates(
+            buf,
+            PhoneticQueryOptions {
+                auto_dari: self.auto_dari,
+                enable_suggestions: self.enable_suggestions,
+                bangla_digits: self.bangla_digits,
+                enable_aliases: self.enable_aliases,
+                max_candidates: 36,
+            },
+        );
+        self.current_suggestions.clear();
+        self.current_sources.clear();
+        for item in detailed {
+            self.current_suggestions.push(item.text);
+            self.current_sources.push(item.source);
+        }
         if self.current_suggestions.is_empty() {
-            self.current_suggestions
-                .push(self.core.transliterate_classic(buf));
+            self.current_suggestions.push(self.transliterate(buf));
+            self.current_sources.push(SuggestionSource::ClassicRule);
         }
     }
 
@@ -437,14 +532,20 @@ impl PhoneticEngine {
         self.current_suggestions
             .iter()
             .enumerate()
-            .map(|(i, w)| Suggestion {
-                word: w.clone(),
-                hint: if i == 0 {
-                    Some(roman.to_string())
-                } else {
-                    None
-                },
-                score: (100usize.saturating_sub(i * 5)) as u32,
+            .map(|(i, w)| {
+                let src_label = self
+                    .current_sources
+                    .get(i)
+                    .map(|s| s.label_bn().to_string());
+                Suggestion {
+                    word: w.clone(),
+                    hint: if i == 0 && !roman.is_empty() {
+                        Some(roman.to_string())
+                    } else {
+                        src_label
+                    },
+                    score: (100usize.saturating_sub(i * 2)) as u32,
+                }
             })
             .collect()
     }

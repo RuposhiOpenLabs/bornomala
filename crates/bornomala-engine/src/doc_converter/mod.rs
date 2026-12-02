@@ -165,3 +165,65 @@ pub fn convert_file(
         message: msg,
     })
 }
+
+/// Discovers all supported documents (`.docx`, `.doc`, `.pdf`, `.txt`) inside a directory.
+pub fn discover_convertible_files(folder: &Path, recursive: bool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if recursive {
+                    stack.push(path);
+                }
+            } else if path.is_file() {
+                let fmt = DocumentFormat::from_path(&path);
+                if fmt != DocumentFormat::Unknown {
+                    files.push(path);
+                }
+            }
+        }
+    }
+
+    files.sort();
+    files
+}
+
+/// Converts a list of documents sequentially, reporting `(completed_count, total_count, path)`.
+pub fn convert_batch<F>(
+    files: &[PathBuf],
+    output_dir: Option<&Path>,
+    direction: ConversionDirection,
+    mut on_progress: F,
+) -> Vec<(PathBuf, Result<ConversionReport, DocConvertError>)>
+where
+    F: FnMut(usize, usize, &Path),
+{
+    let total = files.len();
+    let mut results = Vec::with_capacity(total);
+
+    if let Some(dir) = output_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+
+    for (idx, src) in files.iter().enumerate() {
+        on_progress(idx, total, src);
+
+        let custom_out = output_dir.map(|dir| {
+            let def = default_output_path(src, direction);
+            let fname = def.file_name().unwrap_or_default();
+            dir.join(fname)
+        });
+
+        let res = convert_file(src, custom_out.as_deref(), direction);
+        results.push((src.clone(), res));
+        on_progress(idx + 1, total, src);
+    }
+
+    results
+}

@@ -4,10 +4,14 @@ pub mod about;
 pub mod api;
 pub mod assets;
 pub mod candidate_window;
+pub mod changelog;
 pub mod converter;
 pub mod hook;
+pub mod layout_viewer;
 pub mod settings;
+pub mod snippet_picker;
 pub mod splash;
+pub mod theme;
 pub mod toolbar;
 pub mod tray;
 pub mod updater;
@@ -15,13 +19,31 @@ pub mod updater;
 use api::*;
 use candidate_window::CandidateWindow;
 use converter::ConverterWindow;
-use hook::KeyboardHook;
+use hook::{KeyboardHook, TIMER_ID_PER_APP_WATCH};
 use splash::SplashWindow;
+use theme::WinTheme;
 use toolbar::FloatingToolbar;
 use tray::SystemTray;
 
 static mut MAIN_HWND: HWND = 0;
 static mut SYSTEM_TRAY: Option<SystemTray> = None;
+
+pub fn notify_tray_balloon(title: &str, body: &str) {
+    unsafe {
+        if let Some(ref mut tray) = SYSTEM_TRAY {
+            tray.show_balloon(title, body);
+        }
+    }
+}
+
+pub fn broadcast_theme_reload() {
+    FloatingToolbar::refresh_display();
+    CandidateWindow::reload_theme();
+    ConverterWindow::reload_theme();
+    settings::SettingsWindow::reload_theme();
+    layout_viewer::LayoutViewerWindow::reload_theme();
+    changelog::ChangelogWindow::reload_theme();
+}
 
 unsafe fn enable_dpi_awareness() {
     let user32_name = to_wide("user32.dll");
@@ -61,10 +83,14 @@ pub fn minimize_toolbar_to_tray() {
     }
 }
 
-pub fn run_app(converter_only: bool, _startup_mode: bool) {
+pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
     unsafe {
         enable_dpi_awareness();
         let hinst = GetModuleHandleW(std::ptr::null());
+
+        // Initialize Win32 theme early for standalone Converter or main app
+        let cfg_early = bornomala_engine::AppConfig::load();
+        WinTheme::init_from_config(&cfg_early);
 
         // --------------------------------------------------------------------
         // 1. Standalone Converter Mode (--converter / -c)
@@ -160,21 +186,24 @@ pub fn run_app(converter_only: bool, _startup_mode: bool) {
         // 4. Create the Top Floating Toolbar
         let _tb = FloatingToolbar::create(hinst);
         FloatingToolbar::set_scheme(initial_scheme);
+        FloatingToolbar::refresh_display();
 
         // 5. Respect user preference: Stay in System Tray or show floating toolbar
+        let main_h_for_splash = hwnd;
+        let post_up_val: WPARAM = if post_update { 1 } else { 0 };
         if cfg.toolbar_minimized {
-            // Stay minimized in the Windows System Tray notification area!
-            // No floating bar or splash screen is popped up.
-        } else {
-            if cfg.show_splash_screen {
-                let _splash = SplashWindow::show(hinst, || {
-                    FloatingToolbar::show();
-                    SetForegroundWindow(FloatingToolbar::get_hwnd());
-                });
-            } else {
+            // Stay minimized in the Windows System Tray notification area
+            PostMessageW(hwnd, WM_BORNOMALA_OPEN_CHANGELOG, post_up_val, 0);
+        } else if cfg.show_splash_screen {
+            let _splash = SplashWindow::show(hinst, move || {
                 FloatingToolbar::show();
                 SetForegroundWindow(FloatingToolbar::get_hwnd());
-            }
+                PostMessageW(main_h_for_splash, WM_BORNOMALA_OPEN_CHANGELOG, post_up_val, 0);
+            });
+        } else {
+            FloatingToolbar::show();
+            SetForegroundWindow(FloatingToolbar::get_hwnd());
+            PostMessageW(hwnd, WM_BORNOMALA_OPEN_CHANGELOG, post_up_val, 0);
         }
 
         // 6. Start asynchronous background GitHub update check if enabled
@@ -206,6 +235,15 @@ unsafe extern "system" fn main_event_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_TIMER => {
+            if wparam == TIMER_ID_PER_APP_WATCH && KeyboardHook::on_timer_per_app_watch() {
+                if let Some(ref mut tray) = SYSTEM_TRAY {
+                    tray.update_tooltip(FloatingToolbar::get_scheme());
+                }
+            }
+            0
+        }
+
         WM_HOTKEY => {
             let hotkey_id = wparam as i32;
             KeyboardHook::handle_hotkey(hotkey_id);
@@ -248,6 +286,21 @@ unsafe extern "system" fn main_event_wnd_proc(
 
         WM_BORNOMALA_OPEN_ABOUT => {
             about::AboutWindow::open();
+            0
+        }
+
+        WM_BORNOMALA_OPEN_LAYOUT_VIEWER => {
+            layout_viewer::LayoutViewerWindow::open();
+            0
+        }
+
+        WM_BORNOMALA_OPEN_CHANGELOG => {
+            changelog::ChangelogWindow::maybe_show_after_update(wparam != 0);
+            0
+        }
+
+        WM_BORNOMALA_OPEN_SNIPPET_PICKER => {
+            snippet_picker::SnippetPickerWindow::open(GetForegroundWindow());
             0
         }
 

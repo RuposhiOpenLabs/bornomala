@@ -135,3 +135,38 @@ fn test_com_entry_points_panic_safety() {
         assert_eq!(res, S_OK);
     }
 }
+
+#[test]
+fn test_tsf_should_eat_key_and_raw_actions() {
+    let mut service = BornomalaTextService::new();
+    let mut cfg = bornomala_engine::config::AppConfig::default();
+    cfg.default_mode = "Phonetic".to_string();
+    cfg.active_unicode_layout = "probhat".to_string();
+    cfg.bangla_digits = false;
+    service.sync_from_config(&cfg);
+    assert_eq!(service.active_scheme(), InputScheme::Phonetic);
+
+    // Shortcuts like Ctrl+A must NEVER be eaten while composing or idle
+    assert!(!service.should_eat_key(&KeyEvent::new_down(65, Some('a'), false, true, false)));
+
+    // Empty phonetic buffer must NOT eat Space or Enter or Backspace
+    assert!(!service.should_eat_key(&KeyEvent::new_down(0x20, Some(' '), false, false, false)));
+    assert!(!service.should_eat_key(&KeyEvent::new_down(0x0D, Some('\n'), false, false, false)));
+    assert!(!service.should_eat_key(&KeyEvent::new_down(0x08, Some('\x08'), false, false, false)));
+
+    // Typing 'a' eats key and produces inline composition
+    assert!(service.should_eat_key(&KeyEvent::new_down(65, Some('a'), false, false, false)));
+    let act_a = service
+        .process_key_raw(KeyEvent::new_down(65, Some('a'), false, false, false))
+        .unwrap();
+    assert_eq!(act_a.composition.as_deref(), Some("আ"));
+    assert!(service.has_phonetic_composition());
+
+    // Now Space SHOULD be eaten to commit phonetic word
+    assert!(service.should_eat_key(&KeyEvent::new_down(0x20, Some(' '), false, false, false)));
+    let act_sp = service
+        .process_key_raw(KeyEvent::new_down(0x20, Some(' '), false, false, false))
+        .unwrap();
+    assert_eq!(act_sp.composition, None);
+    assert!(!service.has_phonetic_composition());
+}

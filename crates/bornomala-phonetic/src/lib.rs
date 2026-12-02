@@ -17,7 +17,8 @@ pub use autocorrect::{AutocorrectMatch, AutocorrectTable};
 pub use beyond_avro::{BeyondAvroConfig, ContextRanker};
 pub use dictionary::PhoneticDictionary;
 pub use engine::{
-    levenshtein_distance, separate_padding, PhoneticEngine, PhoneticSuggestion, SuggestionSource,
+    apply_digit_mode, levenshtein_distance, separate_padding, PhoneticEngine, PhoneticQueryOptions,
+    PhoneticSuggestion, SuggestionSource,
 };
 pub use memory::CandidateMemory;
 pub use rules::{AvroRules, MatchRule, PatternRule, PhoneticPattern};

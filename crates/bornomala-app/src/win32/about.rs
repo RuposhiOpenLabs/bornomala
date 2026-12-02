@@ -5,12 +5,14 @@
 
 use super::api::*;
 use super::assets::{self, IconId};
+use super::theme::WinTheme;
 
 static mut ABOUT_HWND: HWND = 0;
 
 const ID_BTN_ABOUT_GITHUB: usize = 5001;
 const ID_BTN_ABOUT_FEEDBACK: usize = 5002;
 const ID_BTN_ABOUT_CLOSE: usize = 5003;
+const ID_BTN_ABOUT_CHANGELOG: usize = 5004;
 
 pub struct AboutWindow;
 
@@ -25,20 +27,21 @@ impl AboutWindow {
 
             let hinst = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("BornomalaAboutClass");
+            let th = WinTheme::current();
 
             let mut wc: WNDCLASSEXW = std::mem::zeroed();
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(about_wnd_proc);
             wc.hInstance = hinst;
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
-            wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220)); // Parchment #fbf3dc
+            wc.hbrBackground = CreateSolidBrush(th.bg);
             wc.lpszClassName = class_name.as_ptr();
 
             RegisterClassExW(&wc);
 
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let width = 480;
+            let width = 520;
             let height = 440;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
@@ -60,6 +63,7 @@ impl AboutWindow {
             );
 
             ABOUT_HWND = hwnd;
+            WinTheme::apply_dwm_titlebar(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -97,11 +101,11 @@ unsafe extern "system" fn about_wnd_proc(
             let btn_github = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("🌐 গিটহাব (GitHub)").as_ptr(),
+                to_wide("🌐 গিটহাব").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                24,
+                20,
                 385,
-                130,
+                100,
                 32,
                 hwnd,
                 ID_BTN_ABOUT_GITHUB,
@@ -110,14 +114,30 @@ unsafe extern "system" fn about_wnd_proc(
             );
             SendMessageW(btn_github, WM_SETFONT, font_btn, 1);
 
+            let btn_changelog = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide("✨ পরিবর্তনসমূহ").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                128,
+                385,
+                122,
+                32,
+                hwnd,
+                ID_BTN_ABOUT_CHANGELOG,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_changelog, WM_SETFONT, font_btn, 1);
+
             let btn_mail = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("📧 সাপোর্ট ও ফিডব্যাক").as_ptr(),
+                to_wide("📧 সাপোর্ট").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                164,
+                258,
                 385,
-                160,
+                114,
                 32,
                 hwnd,
                 ID_BTN_ABOUT_FEEDBACK,
@@ -131,7 +151,7 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("✕ বন্ধ করুন").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                334,
+                380,
                 385,
                 106,
                 32,
@@ -148,11 +168,12 @@ unsafe extern "system" fn about_wnd_proc(
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
 
-            let color_green = rgb(6, 106, 74);
-            let color_red = rgb(224, 47, 45);
-            let color_parchment = rgb(251, 243, 220);
-            let color_card_border = rgb(6, 106, 74);
+            let color_green = th.header_bg;
+            let color_red = th.accent_red;
+            let color_parchment = th.bg;
+            let color_card_border = th.border;
 
             let mut client_rc: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut client_rc);
@@ -220,9 +241,10 @@ unsafe extern "system" fn about_wnd_proc(
                 right: w - 20,
                 bottom: 42,
             };
+            let title_str = format!("বর্ণমালা — Bornomala v{}", env!("CARGO_PKG_VERSION"));
             DrawTextW(
                 mem_dc,
-                to_wide("বর্ণমালা — Bornomala v1.0.1").as_ptr(),
+                to_wide(&title_str).as_ptr(),
                 -1,
                 &mut t_rect,
                 DT_LEFT | DT_SINGLELINE,
@@ -341,7 +363,7 @@ unsafe extern "system" fn about_wnd_proc(
 
             let draw_detail = |label: &str, val: &str, y_pos: i32| {
                 SelectObject(mem_dc, item_label_font);
-                SetTextColor(mem_dc, color_green);
+                SetTextColor(mem_dc, if th.is_dark { th.header_text } else { color_green });
                 let mut l_rc = RECT {
                     left: 34,
                     top: y_pos,
@@ -357,7 +379,7 @@ unsafe extern "system" fn about_wnd_proc(
                 );
 
                 SelectObject(mem_dc, item_val_font);
-                SetTextColor(mem_dc, rgb(30, 40, 35));
+                SetTextColor(mem_dc, th.text);
                 let mut v_rc = RECT {
                     left: 180,
                     top: y_pos,
@@ -410,16 +432,19 @@ unsafe extern "system" fn about_wnd_proc(
         }
 
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            let th = WinTheme::current();
             let hdc_ctrl = wparam as HDC;
             SetBkMode(hdc_ctrl, TRANSPARENT);
-            SetTextColor(hdc_ctrl, rgb(6, 106, 74));
-            let parchment_brush = CreateSolidBrush(rgb(251, 243, 220));
-            parchment_brush as LRESULT
+            SetTextColor(hdc_ctrl, th.text);
+            CreateSolidBrush(th.bg) as LRESULT
         }
 
         WM_COMMAND => {
             let id = wparam & 0xFFFF;
             match id {
+                ID_BTN_ABOUT_CHANGELOG => {
+                    super::changelog::ChangelogWindow::open(false);
+                }
                 ID_BTN_ABOUT_GITHUB => {
                     let open_op = to_wide("open");
                     let url = to_wide("https://github.com/RuposhiOpenLabs/bornomala");

@@ -277,3 +277,84 @@ fn number_under_100_to_english(n: u64) -> String {
         }
     }
 }
+
+/// Parses an amount string supporting ASCII (`0-9`) or Bangla (`০-৯`) numerals and commas.
+pub fn parse_numeric_amount(input: &str) -> Option<f64> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut ascii = String::with_capacity(trimmed.len());
+    for c in trimmed.chars() {
+        match c {
+            '০' => ascii.push('0'),
+            '১' => ascii.push('1'),
+            '২' => ascii.push('2'),
+            '৩' => ascii.push('3'),
+            '৪' => ascii.push('4'),
+            '৫' => ascii.push('5'),
+            '৬' => ascii.push('6'),
+            '৭' => ascii.push('7'),
+            '৮' => ascii.push('8'),
+            '৯' => ascii.push('9'),
+            ',' | ' ' | '৳' | '।' => {}
+            '0'..='9' | '.' | '-' | '+' => ascii.push(c),
+            _ => return None,
+        }
+    }
+
+    if ascii.is_empty() || ascii == "-" || ascii == "+" || ascii == "." {
+        return None;
+    }
+
+    ascii.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Detects a trailing `<number><trigger>` sequence (e.g. `1250===`) typed immediately before
+/// pressing Enter, returning `(chars_to_replace, converted_words)`.
+pub fn detect_inline_kothay_trigger(
+    buffer: &str,
+    trigger: &str,
+    english_words: bool,
+) -> Option<(usize, String)> {
+    let trig = trigger.trim();
+    if trig.is_empty() || !buffer.ends_with(trig) {
+        return None;
+    }
+    let before_trig = &buffer[..buffer.len() - trig.len()];
+    if before_trig.is_empty() {
+        return None;
+    }
+
+    // Walk backward across valid numeric chars (ASCII/Bangla digits, '.', ',')
+    let chars: Vec<(usize, char)> = before_trig.char_indices().collect();
+    let mut start_idx = chars.len();
+    for i in (0..chars.len()).rev() {
+        let ch = chars[i].1;
+        if ch.is_ascii_digit()
+            || matches!(ch, '০'..='৯' | '.' | ',')
+            || (ch == '-' && i + 1 < chars.len())
+        {
+            start_idx = i;
+        } else {
+            break;
+        }
+    }
+
+    if start_idx == chars.len() {
+        return None;
+    }
+
+    let byte_start = chars[start_idx].0;
+    let num_slice = &before_trig[byte_start..];
+    let amount = parse_numeric_amount(num_slice)?;
+
+    let replace_chars = num_slice.chars().count() + trig.chars().count();
+    let words = if english_words {
+        amount_to_english_words(amount)
+    } else {
+        amount_to_bangla_words(amount)
+    };
+    Some((replace_chars, words))
+}

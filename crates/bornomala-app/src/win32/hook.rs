@@ -1,10 +1,15 @@
 //! Global Keyboard Interception & Hotkeys for Bornomala.
-//! Registers F12, Ctrl+Alt+V, Ctrl+Alt+B, Ctrl+Alt+E and installs a low-level
-//! keyboard hook (WH_KEYBOARD_LL) to drive the Bornomala typing engine into any application.
+//! Registers F12, Ctrl+Alt+V/B/E/C/R/W, Ctrl+; and installs WH_KEYBOARD_LL / WH_MOUSE_LL hooks
+//! to drive the Bornomala typing engine, inline selection conversion, Kothay macros, and
+//! opt-in Per-App automatic mode switching.
 
 use super::api::*;
 use super::toolbar::FloatingToolbar;
-use bornomala_engine::{BornomalaEngine, InputScheme, KeyEvent, TextEdit};
+use bornomala_engine::{
+    amount_to_bangla_words, parse_numeric_amount, BanglaConverter, BornomalaEngine, InputScheme,
+    KeyEvent, TextEdit,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 const ID_HOTKEY_F12: i32 = 1;
@@ -13,6 +18,10 @@ const ID_HOTKEY_ANSI: i32 = 3;
 const ID_HOTKEY_ENGLISH: i32 = 4;
 const ID_HOTKEY_CTRL_SPACE: i32 = 5;
 const ID_HOTKEY_CONVERTER: i32 = 6;
+const ID_HOTKEY_INLINE_CONVERT: i32 = 7;
+const ID_HOTKEY_KOTHAY_INLINE: i32 = 8;
+const ID_HOTKEY_SNIPPET_PICKER: i32 = 9;
+pub const TIMER_ID_PER_APP_WATCH: usize = 9001;
 
 fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
     let s = s.trim();
@@ -49,6 +58,17 @@ fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
         "F12" => 0x7B,
         "SPACE" => VK_SPACE,
         "RETURN" | "ENTER" => VK_RETURN,
+        ";" | ":" => 0xBA,
+        "=" | "+" => 0xBB,
+        "," | "<" => 0xBC,
+        "-" | "_" => 0xBD,
+        "." | ">" => 0xBE,
+        "/" | "?" => 0xBF,
+        "`" | "~" => 0xC0,
+        "[" | "{" => 0xDB,
+        "\\" | "|" => 0xDC,
+        "]" | "}" => 0xDD,
+        "'" | "\"" => 0xDE,
         s if s.len() == 1 => {
             let c = s.chars().next().unwrap();
             if c.is_ascii_alphanumeric() {
@@ -68,6 +88,21 @@ static mut MOUSE_HOOK_HANDLE: HHOOK = 0;
 static mut MAIN_MSG_HWND: HWND = 0;
 static mut LAST_TARGET_HWND: HWND = 0;
 static mut GLOBAL_ENGINE: Option<Mutex<BornomalaEngine>> = None;
+static LAST_FG_EXE: Mutex<Option<String>> = Mutex::new(None);
+static PER_APP_SWITCHING_ENABLED: AtomicBool = AtomicBool::new(false);
+static TRANSFORM_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn tsf_composition_active() -> bool {
+    unsafe {
+        let name = to_wide("Local\\Bornomala_TSF_ActiveComposition");
+        let h = OpenMutexW(0x0010_0000, FALSE, name.as_ptr());
+        if h != 0 {
+            CloseHandle(h);
+            return true;
+        }
+    }
+    false
+}
 
 fn is_vk_down_async(vk: u32) -> bool {
     unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
@@ -125,6 +160,7 @@ impl KeyboardHook {
 
             let mut engine = BornomalaEngine::new(initial_scheme);
             engine.apply_config(&cfg);
+            PER_APP_SWITCHING_ENABLED.store(cfg.per_app_mode_switching, Ordering::SeqCst);
             GLOBAL_ENGINE = Some(Mutex::new(engine));
 
             Self::register_all_hotkeys(hwnd, &cfg);
@@ -132,54 +168,74 @@ impl KeyboardHook {
             // Install low-level keyboard and mouse hooks
             HOOK_HANDLE = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_keyboard_proc, hinstance, 0);
             MOUSE_HOOK_HANDLE = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, hinstance, 0);
+            SetTimer(hwnd, TIMER_ID_PER_APP_WATCH, 250, None);
         }
     }
 
     fn register_all_hotkeys(hwnd: HWND, cfg: &bornomala_engine::AppConfig) {
         unsafe {
-            if let Some((mods, vk)) = parse_hotkey_str(&cfg.hotkey_phonetic) {
-                RegisterHotKey(hwnd, ID_HOTKEY_F12, mods, vk);
-            } else {
-                RegisterHotKey(hwnd, ID_HOTKEY_F12, 0, VK_F12);
-            }
+            let reg = |id: i32, raw: &str, def_mods: u32, def_vk: u32| {
+                if let Some((mods, vk)) = parse_hotkey_str(raw) {
+                    RegisterHotKey(hwnd, id, mods, vk);
+                } else {
+                    RegisterHotKey(hwnd, id, def_mods, def_vk);
+                }
+            };
+            reg(ID_HOTKEY_F12, &cfg.hotkey_phonetic, 0, VK_F12);
             RegisterHotKey(hwnd, ID_HOTKEY_CTRL_SPACE, MOD_CONTROL, VK_SPACE);
-
-            if let Some((mods, vk)) = parse_hotkey_str(&cfg.hotkey_unicode) {
-                RegisterHotKey(hwnd, ID_HOTKEY_UNICODE, mods, vk);
-            } else {
-                RegisterHotKey(hwnd, ID_HOTKEY_UNICODE, MOD_CONTROL | MOD_ALT, 'V' as u32);
-            }
-
-            if let Some((mods, vk)) = parse_hotkey_str(&cfg.hotkey_ansi) {
-                RegisterHotKey(hwnd, ID_HOTKEY_ANSI, mods, vk);
-            } else {
-                RegisterHotKey(hwnd, ID_HOTKEY_ANSI, MOD_CONTROL | MOD_ALT, 'B' as u32);
-            }
-
-            if let Some((mods, vk)) = parse_hotkey_str(&cfg.hotkey_english) {
-                RegisterHotKey(hwnd, ID_HOTKEY_ENGLISH, mods, vk);
-            } else {
-                RegisterHotKey(hwnd, ID_HOTKEY_ENGLISH, MOD_CONTROL | MOD_ALT, 'E' as u32);
-            }
-
-            if let Some((mods, vk)) = parse_hotkey_str(&cfg.hotkey_converter) {
-                RegisterHotKey(hwnd, ID_HOTKEY_CONVERTER, mods, vk);
-            } else {
-                RegisterHotKey(hwnd, ID_HOTKEY_CONVERTER, MOD_CONTROL | MOD_ALT, 'C' as u32);
-            }
+            reg(
+                ID_HOTKEY_UNICODE,
+                &cfg.hotkey_unicode,
+                MOD_CONTROL | MOD_ALT,
+                'V' as u32,
+            );
+            reg(
+                ID_HOTKEY_ANSI,
+                &cfg.hotkey_ansi,
+                MOD_CONTROL | MOD_ALT,
+                'B' as u32,
+            );
+            reg(
+                ID_HOTKEY_ENGLISH,
+                &cfg.hotkey_english,
+                MOD_CONTROL | MOD_ALT,
+                'E' as u32,
+            );
+            reg(
+                ID_HOTKEY_CONVERTER,
+                &cfg.hotkey_converter,
+                MOD_CONTROL | MOD_ALT,
+                'C' as u32,
+            );
+            reg(
+                ID_HOTKEY_INLINE_CONVERT,
+                &cfg.hotkey_inline_convert,
+                MOD_CONTROL | MOD_ALT,
+                'R' as u32,
+            );
+            reg(
+                ID_HOTKEY_KOTHAY_INLINE,
+                &cfg.hotkey_kothay_inline,
+                MOD_CONTROL | MOD_ALT,
+                'W' as u32,
+            );
+            reg(
+                ID_HOTKEY_SNIPPET_PICKER,
+                &cfg.hotkey_snippet_picker,
+                MOD_CONTROL,
+                0xBA,
+            );
         }
     }
 
     pub fn reload_config(hwnd: HWND) {
         unsafe {
-            UnregisterHotKey(hwnd, ID_HOTKEY_F12);
-            UnregisterHotKey(hwnd, ID_HOTKEY_CTRL_SPACE);
-            UnregisterHotKey(hwnd, ID_HOTKEY_UNICODE);
-            UnregisterHotKey(hwnd, ID_HOTKEY_ANSI);
-            UnregisterHotKey(hwnd, ID_HOTKEY_ENGLISH);
-            UnregisterHotKey(hwnd, ID_HOTKEY_CONVERTER);
+            for id in 1..=9 {
+                UnregisterHotKey(hwnd, id);
+            }
 
             let cfg = bornomala_engine::AppConfig::load();
+            PER_APP_SWITCHING_ENABLED.store(cfg.per_app_mode_switching, Ordering::SeqCst);
             Self::register_all_hotkeys(hwnd, &cfg);
 
             if let Some(ref engine_mutex) = GLOBAL_ENGINE {
@@ -233,9 +289,121 @@ impl KeyboardHook {
             ID_HOTKEY_CONVERTER => {
                 super::converter::ConverterWindow::open();
             }
+            ID_HOTKEY_INLINE_CONVERT => {
+                Self::cancel_active_composition();
+                spawn_inline_selection_convert();
+                return;
+            }
+            ID_HOTKEY_KOTHAY_INLINE => {
+                Self::cancel_active_composition();
+                spawn_inline_kothay_convert();
+                return;
+            }
+            ID_HOTKEY_SNIPPET_PICKER => {
+                Self::cancel_active_composition();
+                let fg = unsafe { GetForegroundWindow() };
+                super::snippet_picker::SnippetPickerWindow::open(fg);
+                return;
+            }
             _ => {}
         }
         Self::cancel_active_composition();
+    }
+
+    /// Checks foreground process when Per-App Automatic Mode Switching is ON (default OFF).
+    /// Returns true if active typing scheme changed.
+    pub fn on_timer_per_app_watch() -> bool {
+        if !PER_APP_SWITCHING_ENABLED.load(Ordering::Relaxed) {
+            return false;
+        }
+        unsafe {
+            let fg = GetForegroundWindow();
+            let Some(exe) = get_hwnd_process_basename(fg) else {
+                return false;
+            };
+            if exe == "bornomala.exe" {
+                return false;
+            }
+            let changed_app = if let Ok(mut guard) = LAST_FG_EXE.lock() {
+                if guard.as_deref() == Some(exe.as_str()) {
+                    false
+                } else {
+                    *guard = Some(exe.clone());
+                    true
+                }
+            } else {
+                false
+            };
+            if !changed_app {
+                return false;
+            }
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(mut engine) = engine_mutex.lock() {
+                    if engine.on_application_focus(&exe) {
+                        let new_scheme = engine.active_scheme();
+                        super::candidate_window::CandidateWindow::hide();
+                        FloatingToolbar::set_scheme(new_scheme);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub fn toggle_bangla_digits() -> bool {
+        let mut cfg = bornomala_engine::AppConfig::load();
+        cfg.bangla_digits = !cfg.bangla_digits;
+        let _ = cfg.save();
+        if main_msg_hwnd_safe() != 0 {
+            Self::reload_config(main_msg_hwnd_safe());
+        } else {
+            unsafe {
+                if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                    if let Ok(mut engine) = engine_mutex.lock() {
+                        engine.apply_config(&cfg);
+                    }
+                }
+            }
+        }
+        FloatingToolbar::refresh_display();
+        cfg.bangla_digits
+    }
+
+    pub fn toggle_atomic_backspace() -> bool {
+        let mut cfg = bornomala_engine::AppConfig::load();
+        cfg.atomic_backspace = !cfg.atomic_backspace;
+        let _ = cfg.save();
+        if main_msg_hwnd_safe() != 0 {
+            Self::reload_config(main_msg_hwnd_safe());
+        }
+        cfg.atomic_backspace
+    }
+
+    pub fn toggle_per_app_switching() -> bool {
+        let mut cfg = bornomala_engine::AppConfig::load();
+        cfg.per_app_mode_switching = !cfg.per_app_mode_switching;
+        let _ = cfg.save();
+        if main_msg_hwnd_safe() != 0 {
+            Self::reload_config(main_msg_hwnd_safe());
+        } else {
+            PER_APP_SWITCHING_ENABLED.store(cfg.per_app_mode_switching, Ordering::SeqCst);
+        }
+        cfg.per_app_mode_switching
+    }
+
+    pub fn on_candidate_page_delta(delta: isize) {
+        unsafe {
+            if let Some(ref engine_mutex) = GLOBAL_ENGINE {
+                if let Ok(mut engine) = engine_mutex.lock() {
+                    let action = engine.phonetic_engine_mut().switch_candidate_page(delta);
+                    if !action.edits.is_empty() {
+                        apply_text_edits(&action.edits);
+                        sync_candidate_popup(&engine);
+                    }
+                }
+            }
+        }
     }
 
     pub fn on_candidate_clicked(idx: usize) {
@@ -254,8 +422,22 @@ impl KeyboardHook {
         }
     }
 
+    /// Inserts Unicode text into a target window (used by Layout Viewer OSK & Snippet Picker).
+    pub fn insert_into_window(target_hwnd: HWND, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        unsafe {
+            if target_hwnd != 0 && IsWindow(target_hwnd) != 0 {
+                SetForegroundWindow(target_hwnd);
+            }
+            send_replacement(0, text);
+        }
+    }
+
     pub fn cleanup(hwnd: HWND) {
         unsafe {
+            KillTimer(hwnd, TIMER_ID_PER_APP_WATCH);
             if HOOK_HANDLE != 0 {
                 UnhookWindowsHookEx(HOOK_HANDLE);
                 HOOK_HANDLE = 0;
@@ -264,14 +446,41 @@ impl KeyboardHook {
                 UnhookWindowsHookEx(MOUSE_HOOK_HANDLE);
                 MOUSE_HOOK_HANDLE = 0;
             }
-            UnregisterHotKey(hwnd, ID_HOTKEY_F12);
-            UnregisterHotKey(hwnd, ID_HOTKEY_CTRL_SPACE);
-            UnregisterHotKey(hwnd, ID_HOTKEY_UNICODE);
-            UnregisterHotKey(hwnd, ID_HOTKEY_ANSI);
-            UnregisterHotKey(hwnd, ID_HOTKEY_ENGLISH);
-            UnregisterHotKey(hwnd, ID_HOTKEY_CONVERTER);
+            for id in 1..=9 {
+                UnregisterHotKey(hwnd, id);
+            }
         }
     }
+}
+
+fn main_msg_hwnd_safe() -> HWND {
+    unsafe { MAIN_MSG_HWND }
+}
+
+unsafe fn sync_candidate_popup(engine: &BornomalaEngine) {
+    if engine.active_scheme() == InputScheme::Phonetic
+        && engine.phonetic_engine().suggestions_enabled()
+    {
+        let candidates = engine.phonetic_engine().current_candidates();
+        if !candidates.is_empty() {
+            let roman = engine.phonetic_engine().roman_buffer();
+            let sel_idx = engine.phonetic_engine().selected_candidate_index();
+            let src_labels: Vec<String> = engine
+                .phonetic_engine()
+                .current_sources()
+                .iter()
+                .map(|s| s.label_bn().to_string())
+                .collect();
+            super::candidate_window::CandidateWindow::update_and_show_with_sources(
+                roman,
+                candidates,
+                &src_labels,
+                sel_idx,
+            );
+            return;
+        }
+    }
+    super::candidate_window::CandidateWindow::hide();
 }
 
 unsafe extern "system" fn low_level_mouse_proc(
@@ -305,18 +514,16 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     let scheme = FloatingToolbar::get_scheme();
-    if scheme == InputScheme::PassThrough {
-        if super::candidate_window::CandidateWindow::is_visible() {
-            KeyboardHook::cancel_active_composition();
-        }
-        return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
-    }
-
     let kbd = &*(lparam as *const KBDLLHOOKSTRUCT);
     let msg = wparam as u32;
 
     // Check if injected by ourselves (LLKHF_INJECTED = 0x00000010)
     if (kbd.flags & LLKHF_INJECTED) != 0 {
+        return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
+    }
+
+    // If native TSF COM text service owns an active foreground composition, yield hook typing
+    if scheme != InputScheme::PassThrough && tsf_composition_active() {
         return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
     }
 
@@ -339,7 +546,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
         // Pass through shortcut chords like Ctrl+A/C/X/V/Z, Alt+Tab, Win+V
         // while silently finalizing any active composition and closing the popup.
         if ctrl_down || alt_down || win_down {
-            KeyboardHook::cancel_active_composition();
+            if scheme != InputScheme::PassThrough || super::candidate_window::CandidateWindow::is_visible() {
+                KeyboardHook::cancel_active_composition();
+            }
             return CallNextHookEx(HOOK_HANDLE, code, wparam, lparam);
         }
 
@@ -419,27 +628,10 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 let handled_edits = apply_text_edits(&action.edits);
 
                 if handled_edits || action.consumed {
-                    // Update live candidate preview window for Phonetic mode
-                    if engine.active_scheme() == InputScheme::Phonetic
-                        && engine.phonetic_engine().suggestions_enabled()
-                    {
-                        let candidates = engine.phonetic_engine().current_candidates();
-                        if !candidates.is_empty() {
-                            let roman = engine.phonetic_engine().roman_buffer();
-                            let sel_idx = engine.phonetic_engine().selected_candidate_index();
-                            super::candidate_window::CandidateWindow::update_and_show(
-                                roman, candidates, sel_idx,
-                            );
-                        } else {
-                            super::candidate_window::CandidateWindow::hide();
-                        }
-                    } else {
-                        super::candidate_window::CandidateWindow::hide();
-                    }
-
+                    sync_candidate_popup(&engine);
                     return 1; // Intercept and block original ASCII key
-                } else if engine.active_scheme() == InputScheme::Phonetic
-                    && engine.phonetic_engine().roman_buffer().is_empty()
+                } else if engine.active_scheme() != InputScheme::Phonetic
+                    || engine.phonetic_engine().roman_buffer().is_empty()
                 {
                     super::candidate_window::CandidateWindow::hide();
                 }
@@ -527,4 +719,143 @@ unsafe fn send_replacement(backspace_count: usize, text: &str) {
             std::mem::size_of::<INPUT>() as i32,
         );
     }
+}
+
+unsafe fn send_vk_chord(mods: &[u32], vk: u32) {
+    let mut inputs: Vec<INPUT> = Vec::with_capacity((mods.len() + 1) * 2);
+    for &m in mods {
+        let mut down: INPUT = std::mem::zeroed();
+        down.input_type = INPUT_KEYBOARD;
+        down.ki.wVk = m as u16;
+        inputs.push(down);
+    }
+    let mut k_down: INPUT = std::mem::zeroed();
+    k_down.input_type = INPUT_KEYBOARD;
+    k_down.ki.wVk = vk as u16;
+    inputs.push(k_down);
+
+    let mut k_up: INPUT = std::mem::zeroed();
+    k_up.input_type = INPUT_KEYBOARD;
+    k_up.ki.wVk = vk as u16;
+    k_up.ki.dwFlags = KEYEVENTF_KEYUP;
+    inputs.push(k_up);
+
+    for &m in mods.iter().rev() {
+        let mut up: INPUT = std::mem::zeroed();
+        up.input_type = INPUT_KEYBOARD;
+        up.ki.wVk = m as u16;
+        up.ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs.push(up);
+    }
+
+    SendInput(
+        inputs.len() as u32,
+        inputs.as_ptr(),
+        std::mem::size_of::<INPUT>() as i32,
+    );
+}
+
+unsafe fn release_held_hotkey_modifiers() {
+    let mod_vks = [
+        VK_LMENU, VK_RMENU, VK_MENU, VK_LCONTROL, VK_RCONTROL, VK_CONTROL, VK_LSHIFT, VK_RSHIFT,
+        VK_SHIFT,
+    ];
+    let mut inputs: Vec<INPUT> = Vec::new();
+    for vk in mod_vks {
+        if is_vk_down_async(vk) {
+            let mut up: INPUT = std::mem::zeroed();
+            up.input_type = INPUT_KEYBOARD;
+            up.ki.wVk = vk as u16;
+            up.ki.dwFlags = KEYEVENTF_KEYUP;
+            inputs.push(up);
+        }
+    }
+    if !inputs.is_empty() {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
+    }
+}
+
+fn spawn_clipboard_transform_hotkey(
+    fallback_select_left_word: bool,
+    transform: fn(&str) -> Option<(String, &'static str)>,
+) {
+    if TRANSFORM_BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        struct BusyGuard;
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                TRANSFORM_BUSY.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = BusyGuard;
+
+        unsafe {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            release_held_hotkey_modifiers();
+            let prev_clip = read_clipboard_text(0);
+
+            if OpenClipboard(0) != 0 {
+                EmptyClipboard();
+                CloseClipboard();
+            }
+
+            send_vk_chord(&[VK_CONTROL], 'C' as u32);
+            std::thread::sleep(std::time::Duration::from_millis(90));
+            let mut captured = read_clipboard_text(0).unwrap_or_default();
+
+            if captured.trim().is_empty() && fallback_select_left_word {
+                send_vk_chord(&[VK_CONTROL, VK_SHIFT], VK_LEFT);
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                send_vk_chord(&[VK_CONTROL], 'C' as u32);
+                std::thread::sleep(std::time::Duration::from_millis(90));
+                captured = read_clipboard_text(0).unwrap_or_default();
+            }
+
+            if !captured.is_empty() {
+                if let Some((converted, _note)) = transform(&captured) {
+                    if converted != captured && write_clipboard_text(0, &converted) {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        send_vk_chord(&[VK_CONTROL], 'V' as u32);
+                        std::thread::sleep(std::time::Duration::from_millis(140));
+                    }
+                }
+            }
+
+            if let Some(old) = prev_clip {
+                let _ = write_clipboard_text(0, &old);
+            }
+        }
+    });
+}
+
+fn spawn_inline_selection_convert() {
+    spawn_clipboard_transform_hotkey(false, |selected| {
+        let conv = BanglaConverter::new();
+        let trimmed = selected.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if BanglaConverter::is_ansi_bijoy_text(selected) {
+            Some((conv.ansi_to_unicode(selected), "ANSI -> Unicode"))
+        } else {
+            let (ansi, _) = conv.unicode_to_ansi(selected);
+            Some((ansi, "Unicode -> ANSI"))
+        }
+    });
+}
+
+fn spawn_inline_kothay_convert() {
+    spawn_clipboard_transform_hotkey(true, |selected| {
+        let amount = parse_numeric_amount(selected)?;
+        Some((amount_to_bangla_words(amount), "Number -> Kothay"))
+    });
 }

@@ -162,6 +162,37 @@ impl BanglaConverter {
         }
     }
 
+    /// Heuristically detects whether `text` is encoded as legacy Bijoy/SutonnyMJ ANSI
+    /// rather than Unicode Bangla.
+    pub fn is_ansi_bijoy_text(text: &str) -> bool {
+        let mut has_unicode_bangla = false;
+        let mut has_bijoy_extended = false;
+        for c in text.chars() {
+            if ('\u{0980}'..='\u{09FF}').contains(&c) {
+                has_unicode_bangla = true;
+                break;
+            }
+            if matches!(
+                c,
+                '†' | '‡' | '©' | 'ª' | '¡' | '¢' | '£' | '¤' | '¥' | '¨' | '«' | '®'
+                    | '¯' | '°' | '±' | '²' | '³' | '´' | 'µ' | '¶' | '·' | '¸' | '¹'
+                    | 'º' | '»' | '¼' | '½' | '¾' | '¿' | 'À'..='ÿ'
+            ) {
+                has_bijoy_extended = true;
+            }
+        }
+        if has_unicode_bangla {
+            return false;
+        }
+        if has_bijoy_extended {
+            return true;
+        }
+        // Pure-ASCII Bijoy clusters (e.g. "Avgvi", "evsjv", "Avwg") contain classic Bijoy
+        // capital/lowercase vowel & consonant combinations absent in normal English.
+        let bijoy_signatures = ["Avg", "evsj", "Avwg", "Zvg", "Kvi", "gvb", "mvMi", "evZv"];
+        bijoy_signatures.iter().any(|sig| text.contains(sig))
+    }
+
     /// Converts canonical Unicode Bangla text to legacy SutonnyMJ ANSI text.
     pub fn unicode_to_ansi(&self, text: &str) -> (String, Vec<char>) {
         let nfc_text: String = text.nfc().collect();

@@ -21,6 +21,78 @@ pub enum SuggestionSource {
     Suffix,
     Abbreviation,
     CustomRule,
+    Alias,
+    Memory,
+}
+
+impl SuggestionSource {
+    pub fn label_bn(self) -> &'static str {
+        match self {
+            Self::Autocorrect => "স্বয়ংক্রিয়",
+            Self::Dictionary => "অভিধান",
+            Self::ClassicRule => "সঠিক",
+            Self::Suffix => "প্রত্যয়",
+            Self::Abbreviation => "সংক্ষেপ",
+            Self::CustomRule => "নিজস্ব",
+            Self::Alias => "অনুরূপ",
+            Self::Memory => "স্মৃতি",
+        }
+    }
+
+    pub fn label_en(self) -> &'static str {
+        match self {
+            Self::Autocorrect => "Auto",
+            Self::Dictionary => "Dict",
+            Self::ClassicRule => "Rule",
+            Self::Suffix => "Suffix",
+            Self::Abbreviation => "Abbr",
+            Self::CustomRule => "Custom",
+            Self::Alias => "Alias",
+            Self::Memory => "Memory",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhoneticQueryOptions {
+    pub auto_dari: bool,
+    pub enable_suggestions: bool,
+    pub bangla_digits: bool,
+    pub enable_aliases: bool,
+    pub max_candidates: usize,
+}
+
+impl Default for PhoneticQueryOptions {
+    fn default() -> Self {
+        Self {
+            auto_dari: true,
+            enable_suggestions: true,
+            bangla_digits: true,
+            enable_aliases: true,
+            max_candidates: 36,
+        }
+    }
+}
+
+pub fn apply_digit_mode(text: &str, bangla_digits: bool) -> String {
+    if bangla_digits {
+        return text.to_string();
+    }
+    text.chars()
+        .map(|c| match c {
+            '০' => '0',
+            '১' => '1',
+            '২' => '2',
+            '৩' => '3',
+            '৪' => '4',
+            '৫' => '5',
+            '৬' => '6',
+            '৭' => '7',
+            '৮' => '8',
+            '৯' => '9',
+            other => other,
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -89,6 +161,18 @@ impl PhoneticEngine {
         self.last_committed_word = word;
     }
 
+    pub fn config(&self) -> &BeyondAvroConfig {
+        &self.config
+    }
+
+    pub fn config_mut(&mut self) -> &mut BeyondAvroConfig {
+        &mut self.config
+    }
+
+    pub fn set_enable_aliases(&mut self, enabled: bool) {
+        self.config.enable_aliases = enabled;
+    }
+
     /// Record a chosen candidate selection to train local frequency memory.
     pub fn record_selection(&mut self, roman: &str, bangla: &str) {
         self.memory.record_selection(roman, bangla);
@@ -112,6 +196,25 @@ impl PhoneticEngine {
         auto_dari: bool,
         enable_suggestions: bool,
     ) -> Vec<String> {
+        let opts = PhoneticQueryOptions {
+            auto_dari,
+            enable_suggestions,
+            bangla_digits: true,
+            enable_aliases: self.config.enable_aliases,
+            max_candidates: 36,
+        };
+        self.get_detailed_candidates(input, opts)
+            .into_iter()
+            .map(|s| s.text)
+            .collect()
+    }
+
+    /// Generate ranked candidates with source metadata and configurable options.
+    pub fn get_detailed_candidates(
+        &self,
+        input: &str,
+        opts: PhoneticQueryOptions,
+    ) -> Vec<PhoneticSuggestion> {
         if input.is_empty() {
             return Vec::new();
         }
@@ -121,12 +224,15 @@ impl PhoneticEngine {
             .chars()
             .any(|c| c.is_ascii_alphanumeric() || c == '$');
         if core.is_empty() || !has_alnum_or_currency {
-            let direct = if auto_dari {
+            let direct = if opts.auto_dari {
                 self.rules.transliterate(input)
             } else {
                 transliterate_without_auto_dari(&self.rules, input)
             };
-            return vec![direct];
+            return vec![PhoneticSuggestion {
+                text: apply_digit_mode(&direct, opts.bangla_digits),
+                source: SuggestionSource::ClassicRule,
+            }];
         }
 
         // Preserve explicit literal-dot escape suffix (e.g. "ami.`" -> dict("ami") + ".")
@@ -137,47 +243,85 @@ impl PhoneticEngine {
                 (core, "")
             };
 
-        let transliterated_begin = transliterate_dot_padding(begin_pad, auto_dari);
+        let transliterated_begin = transliterate_dot_padding(begin_pad, opts.auto_dari);
         let transliterated_end = format!(
             "{}{}",
             explicit_dot_suffix,
-            transliterate_dot_padding(end_pad, auto_dari)
+            transliterate_dot_padding(end_pad, opts.auto_dari)
         );
 
-        let full_classic = if auto_dari {
+        let full_classic = if opts.auto_dari {
             self.rules.transliterate(input)
         } else {
             transliterate_without_auto_dari(&self.rules, input)
         };
 
-        if !enable_suggestions {
-            return vec![full_classic];
+        if !opts.enable_suggestions {
+            return vec![PhoneticSuggestion {
+                text: apply_digit_mode(&full_classic, opts.bangla_digits),
+                source: SuggestionSource::ClassicRule,
+            }];
         }
 
         let core_has_alpha = word_core.chars().any(|c| c.is_ascii_alphabetic());
-        let classic_bn = self.rules.transliterate(word_core);
+        let classic_bn = apply_digit_mode(&self.rules.transliterate(word_core), opts.bangla_digits);
 
         // Pure numeric / currency input (e.g. "1", "2", "1971", "$500"):
-        // Bangla digits MUST stay candidate [0] ahead of any dictionary words like "এক"/"দুই".
+        // Formatted numeral candidate stays candidate [0] ahead of word readings.
         if !core_has_alpha {
-            let mut candidate_list = vec![classic_bn];
+            let mut list = vec![PhoneticSuggestion {
+                text: format!("{}{}{}", transliterated_begin, classic_bn, transliterated_end),
+                source: SuggestionSource::ClassicRule,
+            }];
             for dw in self.dictionary.suggest(word_core) {
-                if !candidate_list.contains(&dw) {
-                    candidate_list.push(dw);
+                let formatted = format!(
+                    "{}{}{}",
+                    transliterated_begin,
+                    apply_digit_mode(&dw, opts.bangla_digits),
+                    transliterated_end
+                );
+                if !list.iter().any(|s| s.text == formatted) {
+                    list.push(PhoneticSuggestion {
+                        text: formatted,
+                        source: SuggestionSource::Dictionary,
+                    });
                 }
             }
-            return candidate_list
-                .into_iter()
-                .map(|c| format!("{}{}{}", transliterated_begin, c, transliterated_end))
-                .collect();
+            list.truncate(opts.max_candidates.max(1));
+            return list;
         }
 
-        let mut candidate_list: Vec<String> = Vec::with_capacity(16);
+        let mut candidate_list: Vec<String> = Vec::with_capacity(24);
+        let mut source_map: std::collections::HashMap<String, SuggestionSource> =
+            std::collections::HashMap::new();
+        let mut push_candidate = |text: String, src: SuggestionSource| {
+            let formatted = apply_digit_mode(&text, opts.bangla_digits);
+            if !candidate_list.contains(&formatted) {
+                source_map.insert(formatted.clone(), src);
+                candidate_list.push(formatted);
+            }
+        };
+
+        // 0. Custom Rules & Curated Phonetic Aliases (Beyond Avro)
+        if opts.enable_aliases {
+            let mut alias_cfg = self.config.clone();
+            alias_cfg.enable_aliases = true;
+            for alias in alias_cfg.alias_matches(word_core) {
+                let src = if alias_cfg.custom_rules.contains_key(word_core)
+                    || alias_cfg.custom_rules.contains_key(&word_core.to_ascii_lowercase())
+                {
+                    SuggestionSource::CustomRule
+                } else {
+                    SuggestionSource::Alias
+                };
+                push_candidate(alias, src);
+            }
+        }
 
         // 1. User Abbreviations (Beyond Avro, if enabled)
         if self.config.enable_abbreviations {
             if let Some(abbr) = self.config.abbreviations.get(&word_core.to_ascii_lowercase()) {
-                candidate_list.push(abbr.clone());
+                push_candidate(abbr.clone(), SuggestionSource::Abbreviation);
             }
         }
 
@@ -188,22 +332,36 @@ impl PhoneticEngine {
             } else {
                 self.rules.transliterate(&ac.replacement)
             };
-            if !candidate_list.contains(&bn) {
-                candidate_list.push(bn);
-            }
+            push_candidate(bn, SuggestionSource::Autocorrect);
         }
 
         // 4. Dictionary Suggestions (FST 159k database)
         let mut dict_words = self.dictionary.suggest(word_core);
+        let primary_dict_empty = dict_words.is_empty();
 
         // 5. Suffix-expanded words
+        let mut suffix_set: std::collections::HashSet<String> = std::collections::HashSet::new();
         let suffix_splits = self.suffix_table.split_suffixes(word_core);
         for (stem, _, bn_suf) in suffix_splits {
             let stem_words = self.dictionary.suggest(stem);
             for sw in stem_words {
                 let full = SuffixTable::join_bengali_suffix(&sw, bn_suf);
                 if !dict_words.contains(&full) {
+                    suffix_set.insert(full.clone());
                     dict_words.push(full);
+                }
+            }
+        }
+
+        // 5b. Fuzzy spelling normalization fallback when primary dictionary missed
+        let mut alias_dict_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if opts.enable_aliases && primary_dict_empty {
+            for alt_query in self.config.roman_fallback_queries(word_core) {
+                for fw in self.dictionary.suggest(&alt_query) {
+                    if !dict_words.contains(&fw) {
+                        alias_dict_set.insert(fw.clone());
+                        dict_words.push(fw);
+                    }
                 }
             }
         }
@@ -238,18 +396,27 @@ impl PhoneticEngine {
 
         // Merge dictionary suggestions
         for dw in dict_words {
-            if !candidate_list.contains(&dw) {
-                candidate_list.push(dw);
-            }
+            let src = if alias_dict_set.contains(&dw) {
+                SuggestionSource::Alias
+            } else if suffix_set.contains(&dw) {
+                SuggestionSource::Suffix
+            } else {
+                SuggestionSource::Dictionary
+            };
+            push_candidate(dw, src);
         }
 
         // Always ensure classic phonetic is available
-        if !candidate_list.contains(&classic_bn) {
-            candidate_list.push(classic_bn);
-        }
+        push_candidate(classic_bn, SuggestionSource::ClassicRule);
 
         // 6. User Selection Frequency Reranking (Local Memory)
+        let before_top = candidate_list.first().cloned();
         self.memory.rerank(word_core, &mut candidate_list);
+        if candidate_list.first() != before_top.as_ref() {
+            if let Some(top) = candidate_list.first() {
+                source_map.insert(top.clone(), SuggestionSource::Memory);
+            }
+        }
 
         // 7. Context-Aware Reranking (Beyond Avro, if enabled)
         if self.config.enable_context_ranking && !self.last_committed_word.is_empty() {
@@ -258,10 +425,27 @@ impl PhoneticEngine {
         }
 
         // Apply padding and dot-punctuation back to all candidates
-        candidate_list
-            .into_iter()
-            .map(|c| format!("{}{}{}", transliterated_begin, c, transliterated_end))
-            .collect()
+        let mut results: Vec<PhoneticSuggestion> = Vec::with_capacity(candidate_list.len());
+        for c in candidate_list {
+            let src = source_map
+                .get(&c)
+                .copied()
+                .unwrap_or(SuggestionSource::ClassicRule);
+            let padded = apply_digit_mode(
+                &format!("{}{}{}", transliterated_begin, c, transliterated_end),
+                opts.bangla_digits,
+            );
+            if !results.iter().any(|s| s.text == padded) {
+                results.push(PhoneticSuggestion {
+                    text: padded,
+                    source: src,
+                });
+            }
+            if results.len() >= opts.max_candidates.max(1) {
+                break;
+            }
+        }
+        results
     }
 
     /// Primary conversion for live inline preview: returns the top-ranked candidate.
@@ -546,5 +730,26 @@ mod tests {
         assert_eq!(separate_padding("hello"), ("", "hello", ""));
         assert_eq!(separate_padding("\"ami\""), ("\"", "ami", "\""));
         assert_eq!(separate_padding("(amar)"), ("(", "amar", ")"));
+    }
+
+    #[test]
+    fn test_aliases_and_digit_preference() {
+        let engine = PhoneticEngine::new_in_memory();
+
+        let gyan = engine.get_detailed_candidates("gyan", PhoneticQueryOptions::default());
+        assert_eq!(gyan[0].text, "জ্ঞান");
+        assert_eq!(gyan[0].source, SuggestionSource::Alias);
+
+        let biggyan = engine.get_candidates("biggyan");
+        assert_eq!(biggyan[0], "বিজ্ঞান");
+
+        let en_digits = engine.get_detailed_candidates(
+            "1971",
+            PhoneticQueryOptions {
+                bangla_digits: false,
+                ..Default::default()
+            },
+        );
+        assert_eq!(en_digits[0].text, "1971");
     }
 }

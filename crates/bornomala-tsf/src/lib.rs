@@ -10,6 +10,8 @@
 pub mod com;
 pub mod host_adapter;
 pub mod service;
+#[cfg(target_os = "windows")]
+mod tsf_ffi;
 
 pub use com::{CLSID_BORNOMALA, GUID, GUID_PROFILE};
 pub use host_adapter::{HostAdapter, SimulatedHostAdapter};

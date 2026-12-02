@@ -1,20 +1,23 @@
 //! Floating Candidate & Live Suggestion Window for Bornomala Phonetic Mode.
 //!
-//! Anchored just below the caret in the active target window, showing Roman input query
-//! and ranked Bangla suggestions with index badges and active selection highlight.
-//! Styled with the authentic Bangladesh flag green and red design language (#006a4e, #f42a41, #fbf3dc).
-//! Uses WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW so it never steals focus.
+//! Anchored just below the caret in the active target window, showing Roman input query,
+//! paginated ranked Bangla suggestions (9 per page with PgUp/PgDn/MouseWheel), source badges,
+//! and active selection highlight. Respects Light/Dark/High-Contrast themes cleanly.
 
 use super::api::*;
+use super::theme::WinTheme;
+use bornomala_ui::ThemeMode;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 const WINDOW_CLASS_NAME: &str = "BornomalaCandidateWindow";
+const PAGE_SIZE: usize = 9;
 const CANDIDATE_ITEM_HEIGHT: i32 = 28;
 const HEADER_HEIGHT: i32 = 26;
-const MIN_WINDOW_WIDTH: i32 = 240;
-const MAX_WINDOW_WIDTH: i32 = 420;
+const FOOTER_HEIGHT: i32 = 22;
+const MIN_WINDOW_WIDTH: i32 = 270;
+const MAX_WINDOW_WIDTH: i32 = 460;
 const WM_CANDIDATE_SYNC: u32 = WM_USER + 400;
 const OBJID_CARET: u32 = 0xFFFFFFF8;
 
@@ -25,13 +28,17 @@ static CANDIDATE_STATE: Mutex<CandidateState> = Mutex::new(CandidateState::new()
 struct CandidateState {
     roman_query: String,
     candidates: Vec<String>,
+    sources: Vec<String>,
     selected_idx: usize,
     font_bengali: HFONT,
     font_header: HFONT,
+    font_badge: HFONT,
+    cached_theme_mode: Option<ThemeMode>,
     brush_bg: HBRUSH,
     brush_header: HBRUSH,
     brush_selected: HBRUSH,
     brush_border: HBRUSH,
+    brush_footer: HBRUSH,
 }
 
 impl CandidateState {
@@ -39,14 +46,42 @@ impl CandidateState {
         Self {
             roman_query: String::new(),
             candidates: Vec::new(),
+            sources: Vec::new(),
             selected_idx: 0,
             font_bengali: 0,
             font_header: 0,
+            font_badge: 0,
+            cached_theme_mode: None,
             brush_bg: 0,
             brush_header: 0,
             brush_selected: 0,
             brush_border: 0,
+            brush_footer: 0,
         }
+    }
+
+    unsafe fn ensure_theme_brushes(&mut self, theme: &WinTheme) {
+        if self.cached_theme_mode == Some(theme.mode) && self.brush_bg != 0 {
+            return;
+        }
+        for b in [
+            &mut self.brush_bg,
+            &mut self.brush_header,
+            &mut self.brush_selected,
+            &mut self.brush_border,
+            &mut self.brush_footer,
+        ] {
+            if *b != 0 {
+                DeleteObject(*b);
+                *b = 0;
+            }
+        }
+        self.brush_bg = CreateSolidBrush(theme.bg);
+        self.brush_header = CreateSolidBrush(theme.header_bg);
+        self.brush_selected = CreateSolidBrush(theme.accent_red);
+        self.brush_border = CreateSolidBrush(theme.border);
+        self.brush_footer = CreateSolidBrush(theme.surface_hover);
+        self.cached_theme_mode = Some(theme.mode);
     }
 }
 
@@ -121,53 +156,41 @@ impl CandidateWindow {
 
             // Initialize GDI resources with Nirmala UI (Windows built-in Bengali + Latin ClearType font)
             if let Ok(mut state) = CANDIDATE_STATE.lock() {
-                let font_name = to_wide("Nirmala UI");
+                state.font_bengali = WinTheme::create_nirmala_font(-16, 600);
+                state.font_header = WinTheme::create_nirmala_font(-12, FW_BOLD);
+                state.font_badge = WinTheme::create_nirmala_font(-11, FW_NORMAL);
+                let theme = WinTheme::current();
+                state.ensure_theme_brushes(&theme);
+            }
+        }
+    }
 
-                state.font_bengali = CreateFontW(
-                    -16,
-                    0,
-                    0,
-                    0,
-                    600,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    0,
-                    0,
-                    CLEARTYPE_QUALITY,
-                    0,
-                    font_name.as_ptr(),
-                );
-
-                state.font_header = CreateFontW(
-                    -12,
-                    0,
-                    0,
-                    0,
-                    FW_BOLD,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    0,
-                    0,
-                    CLEARTYPE_QUALITY,
-                    0,
-                    font_name.as_ptr(),
-                );
-
-                // Palette: Cream #fbf3dc, Deep Green #006a4e, Vivid Red #f42a41
-                state.brush_bg = CreateSolidBrush(rgb(251, 243, 220));
-                state.brush_header = CreateSolidBrush(rgb(0, 106, 78));
-                state.brush_selected = CreateSolidBrush(rgb(244, 42, 65));
-                state.brush_border = CreateSolidBrush(rgb(0, 106, 78));
+    pub fn reload_theme() {
+        unsafe {
+            if CANDIDATE_HWND != 0 {
+                if let Ok(mut state) = CANDIDATE_STATE.lock() {
+                    let theme = WinTheme::current();
+                    state.ensure_theme_brushes(&theme);
+                }
+                if Self::is_visible() {
+                    InvalidateRect(CANDIDATE_HWND, std::ptr::null(), TRUE);
+                }
             }
         }
     }
 
     /// Update candidate list and schedule popup refresh asynchronously so WH_KEYBOARD_LL never blocks.
+    #[allow(dead_code)]
     pub fn update_and_show(roman: &str, candidates: &[String], selected_idx: usize) {
+        Self::update_and_show_with_sources(roman, candidates, &[], selected_idx);
+    }
+
+    pub fn update_and_show_with_sources(
+        roman: &str,
+        candidates: &[String],
+        sources: &[String],
+        selected_idx: usize,
+    ) {
         unsafe {
             if CANDIDATE_HWND == 0 || candidates.is_empty() {
                 Self::hide();
@@ -177,7 +200,8 @@ impl CandidateWindow {
             if let Ok(mut state) = CANDIDATE_STATE.lock() {
                 state.roman_query = roman.to_string();
                 state.candidates = candidates.to_vec();
-                state.selected_idx = selected_idx;
+                state.sources = sources.to_vec();
+                state.selected_idx = selected_idx.min(candidates.len() - 1);
             }
             CANDIDATE_VISIBLE.store(true, Ordering::SeqCst);
             PostMessageW(CANDIDATE_HWND, WM_CANDIDATE_SYNC, 0, 0);
@@ -218,22 +242,29 @@ impl CandidateWindow {
             return;
         }
 
-        let (roman, candidates) = {
+        let (roman, page_items, has_pagination) = {
             match CANDIDATE_STATE.lock() {
                 Ok(state) => {
                     if state.candidates.is_empty() {
                         ShowWindow(hwnd, SW_HIDE);
                         return;
                     }
-                    (state.roman_query.clone(), state.candidates.clone())
+                    let page = state.selected_idx / PAGE_SIZE;
+                    let start = page * PAGE_SIZE;
+                    let end = (start + PAGE_SIZE).min(state.candidates.len());
+                    let items: Vec<String> = state.candidates[start..end].to_vec();
+                    let has_pages = state.candidates.len() > PAGE_SIZE;
+                    (state.roman_query.clone(), items, has_pages)
                 }
                 Err(_) => return,
             }
         };
 
-        let display_count = candidates.len().min(9);
-        let window_height = HEADER_HEIGHT + (display_count as i32 * CANDIDATE_ITEM_HEIGHT) + 8;
-        let window_width = Self::measure_width(hwnd, &roman, &candidates[..display_count]);
+        let display_count = page_items.len();
+        let footer_h = if has_pagination { FOOTER_HEIGHT + 2 } else { 0 };
+        let window_height =
+            HEADER_HEIGHT + (display_count as i32 * CANDIDATE_ITEM_HEIGHT) + footer_h + 8;
+        let window_width = Self::measure_width(hwnd, &roman, &page_items);
         let (anchor_x, anchor_y) = Self::get_caret_screen_pos(window_width, window_height);
 
         SetWindowPos(
@@ -274,7 +305,7 @@ impl CandidateWindow {
 
                 SelectObject(hdc, state.font_bengali);
                 for (i, item) in items.iter().enumerate() {
-                    let cand_str = format!(" {}. {}  ", i + 1, item);
+                    let cand_str = format!(" {}. {}   [অভিধান] ", i + 1, item);
                     let wide_cand = to_wide(&cand_str);
                     let mut c_rc = RECT {
                         left: 0,
@@ -492,20 +523,20 @@ unsafe extern "system" fn candidate_window_proc(
 
             let mut rect: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut rect);
+            let theme = WinTheme::current();
 
-            if let Ok(state) = CANDIDATE_STATE.lock() {
+            if let Ok(mut state) = CANDIDATE_STATE.lock() {
+                state.ensure_theme_brushes(&theme);
                 // Double buffering
                 let mem_dc = CreateCompatibleDC(hdc);
                 let mem_bm = CreateCompatibleBitmap(hdc, rect.right, rect.bottom);
                 let old_bm = SelectObject(mem_dc, mem_bm);
 
-                // 1. Background fill (Cream #fbf3dc)
+                // 1. Background & Outer Border
                 FillRect(mem_dc, &rect, state.brush_bg);
-
-                // 2. Outer Border (Deep Green #006a4e)
                 FrameRect(mem_dc, &rect, state.brush_border);
 
-                // 3. Header: Roman Query Bar (#006a4e)
+                // 3. Header: Roman Query Bar
                 let header_rc = RECT {
                     left: 2,
                     top: 2,
@@ -515,10 +546,21 @@ unsafe extern "system" fn candidate_window_proc(
                 FillRect(mem_dc, &header_rc, state.brush_header);
 
                 SetBkMode(mem_dc, TRANSPARENT);
-                SetTextColor(mem_dc, rgb(255, 255, 255));
+                SetTextColor(mem_dc, theme.header_text);
                 let old_font = SelectObject(mem_dc, state.font_header);
 
-                let header_label = format!(" বর্ণমালা  •  [{}]", state.roman_query);
+                let total_pages = (state.candidates.len() + PAGE_SIZE - 1) / PAGE_SIZE;
+                let cur_page = state.selected_idx / PAGE_SIZE;
+                let header_label = if total_pages > 1 {
+                    format!(
+                        " বর্ণমালা  •  [{}]  ({}/{})",
+                        state.roman_query,
+                        cur_page + 1,
+                        total_pages
+                    )
+                } else {
+                    format!(" বর্ণমালা  •  [{}]", state.roman_query)
+                };
                 let wide_header = to_wide(&header_label);
                 let mut text_rc = header_rc;
                 text_rc.left += 6;
@@ -531,12 +573,14 @@ unsafe extern "system" fn candidate_window_proc(
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
 
-                // 4. Candidate Items List
-                SelectObject(mem_dc, state.font_bengali);
-                let display_count = state.candidates.len().min(9);
+                // 4. Paginated Candidate Items List
+                let start = cur_page * PAGE_SIZE;
+                let end = (start + PAGE_SIZE).min(state.candidates.len());
+                let page_count = end.saturating_sub(start);
 
-                for i in 0..display_count {
-                    let top = HEADER_HEIGHT + 4 + (i as i32 * CANDIDATE_ITEM_HEIGHT);
+                for local_i in 0..page_count {
+                    let global_i = start + local_i;
+                    let top = HEADER_HEIGHT + 4 + (local_i as i32 * CANDIDATE_ITEM_HEIGHT);
                     let item_rc = RECT {
                         left: 4,
                         top,
@@ -544,20 +588,21 @@ unsafe extern "system" fn candidate_window_proc(
                         bottom: top + CANDIDATE_ITEM_HEIGHT - 2,
                     };
 
-                    let is_selected = i == state.selected_idx;
+                    let is_selected = global_i == state.selected_idx;
 
                     if is_selected {
                         FillRect(mem_dc, &item_rc, state.brush_selected);
                         SetTextColor(mem_dc, rgb(255, 255, 255));
                     } else {
-                        SetTextColor(mem_dc, rgb(0, 77, 56));
+                        SetTextColor(mem_dc, theme.text);
                     }
 
-                    let candidate_text = format!(" {}. {}", i + 1, state.candidates[i]);
+                    SelectObject(mem_dc, state.font_bengali);
+                    let candidate_text = format!(" {}. {}", local_i + 1, state.candidates[global_i]);
                     let wide_cand = to_wide(&candidate_text);
                     let mut cand_rc = item_rc;
                     cand_rc.left += 6;
-                    cand_rc.right -= 6;
+                    cand_rc.right -= 72;
 
                     DrawTextW(
                         mem_dc,
@@ -565,6 +610,58 @@ unsafe extern "system" fn candidate_window_proc(
                         -1,
                         &mut cand_rc,
                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+
+                    // Subtle source badge right-aligned
+                    if let Some(src_badge) = state.sources.get(global_i) {
+                        if !src_badge.is_empty() {
+                            SelectObject(mem_dc, state.font_badge);
+                            SetTextColor(
+                                mem_dc,
+                                if is_selected {
+                                    rgb(255, 240, 220)
+                                } else {
+                                    theme.muted
+                                },
+                            );
+                            let mut badge_rc = item_rc;
+                            badge_rc.right -= 8;
+                            badge_rc.left = (rect.right - 84).max(item_rc.left + 80);
+                            DrawTextW(
+                                mem_dc,
+                                to_wide(src_badge).as_ptr(),
+                                -1,
+                                &mut badge_rc,
+                                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                            );
+                        }
+                    }
+                }
+
+                // 5. Pagination footer when more than 9 items
+                if total_pages > 1 {
+                    let f_top = HEADER_HEIGHT + 4 + (page_count as i32 * CANDIDATE_ITEM_HEIGHT) + 2;
+                    let f_rc = RECT {
+                        left: 4,
+                        top: f_top,
+                        right: rect.right - 4,
+                        bottom: f_top + FOOTER_HEIGHT,
+                    };
+                    FillRect(mem_dc, &f_rc, state.brush_footer);
+                    SelectObject(mem_dc, state.font_badge);
+                    SetTextColor(mem_dc, theme.muted);
+                    let footer_txt = format!(
+                        "◀ পূর্বের   পৃষ্ঠা {}/{} (PgUp/PgDn)   পরের ▶",
+                        cur_page + 1,
+                        total_pages
+                    );
+                    let mut ft_rc = f_rc;
+                    DrawTextW(
+                        mem_dc,
+                        to_wide(&footer_txt).as_ptr(),
+                        -1,
+                        &mut ft_rc,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                 }
 
@@ -582,16 +679,40 @@ unsafe extern "system" fn candidate_window_proc(
             EndPaint(hwnd, &ps);
             0
         }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) as u16) as i16;
+            if delta > 0 {
+                super::hook::KeyboardHook::on_candidate_page_delta(-1);
+            } else if delta < 0 {
+                super::hook::KeyboardHook::on_candidate_page_delta(1);
+            }
+            0
+        }
         WM_LBUTTONDOWN => {
+            let x = ((lparam & 0xFFFF) as u16) as i16 as i32;
             let y = ((lparam >> 16) as i16) as i32;
-            let count = CANDIDATE_STATE
-                .lock()
-                .map(|s| s.candidates.len().min(9))
-                .unwrap_or(0);
-            if y >= HEADER_HEIGHT + 4 {
-                let clicked_idx = ((y - HEADER_HEIGHT - 4) / CANDIDATE_ITEM_HEIGHT) as usize;
-                if clicked_idx < count {
-                    super::hook::KeyboardHook::on_candidate_clicked(clicked_idx);
+            let (cur_page, page_count, total_pages, width) = {
+                let mut rc: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut rc);
+                CANDIDATE_STATE
+                    .lock()
+                    .map(|s| {
+                        let tp = (s.candidates.len() + PAGE_SIZE - 1) / PAGE_SIZE;
+                        let cp = s.selected_idx / PAGE_SIZE;
+                        let start = cp * PAGE_SIZE;
+                        let end = (start + PAGE_SIZE).min(s.candidates.len());
+                        (cp, end.saturating_sub(start), tp, rc.right)
+                    })
+                    .unwrap_or((0, 0, 1, 260))
+            };
+            let list_bottom = HEADER_HEIGHT + 4 + (page_count as i32 * CANDIDATE_ITEM_HEIGHT);
+            if total_pages > 1 && y >= list_bottom {
+                let delta = if x < width / 2 { -1 } else { 1 };
+                super::hook::KeyboardHook::on_candidate_page_delta(delta);
+            } else if y >= HEADER_HEIGHT + 4 && y < list_bottom {
+                let local_idx = ((y - HEADER_HEIGHT - 4) / CANDIDATE_ITEM_HEIGHT) as usize;
+                if local_idx < page_count {
+                    super::hook::KeyboardHook::on_candidate_clicked(cur_page * PAGE_SIZE + local_idx);
                 }
             }
             0

@@ -5,13 +5,15 @@
 use super::api::*;
 use super::assets::{self, IconId};
 use super::converter::ConverterWindow;
+use super::theme::WinTheme;
 use bornomala_engine::InputScheme;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub const TOOLBAR_WIDTH: i32 = 324;
 pub const TOOLBAR_HEIGHT: i32 = 32;
 
 pub static CURRENT_SCHEME: AtomicU32 = AtomicU32::new(3); // 0=Unicode, 1=Ansi, 2=Phonetic, 3=PassThrough (Default: English)
+pub static BANGLA_DIGITS_BADGE: AtomicBool = AtomicBool::new(true);
 static HOVERED_BTN: AtomicU32 = AtomicU32::new(0); // 0=None, 1=Pill, 2=Tray, 3=Menu, 4=Close
 
 static mut TOOLBAR_HWND: HWND = 0;
@@ -57,6 +59,9 @@ const ID_MENU_SETTINGS: usize = 204;
 const ID_MENU_ABOUT: usize = 205;
 const ID_MENU_UPDATE: usize = 206;
 const ID_MENU_EXIT: usize = 207;
+const ID_MENU_SNIPPETS: usize = 208;
+const ID_MENU_CHANGELOG: usize = 209;
+const ID_MENU_TOGGLE_DIGITS: usize = 210;
 
 #[allow(dead_code)]
 pub struct FloatingToolbar {
@@ -72,7 +77,7 @@ impl FloatingToolbar {
             wc.lpfnWndProc = Some(toolbar_wnd_proc);
             wc.hInstance = hinstance;
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
-            wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220)); // Parchment ink: #fbf3dc
+            wc.hbrBackground = CreateSolidBrush(WinTheme::current().bg);
             wc.lpszClassName = class_name.as_ptr();
 
             RegisterClassExW(&wc);
@@ -218,6 +223,132 @@ impl FloatingToolbar {
             }
         }
     }
+
+    pub fn refresh_display() {
+        let cfg = bornomala_engine::AppConfig::load();
+        BANGLA_DIGITS_BADGE.store(cfg.bangla_digits, Ordering::SeqCst);
+        unsafe {
+            if TOOLBAR_HWND != 0 {
+                InvalidateRect(TOOLBAR_HWND, std::ptr::null(), TRUE);
+            }
+        }
+    }
+}
+
+unsafe fn show_toolbar_popup_menu(hwnd: HWND, screen_pt: POINT, include_modes: bool) {
+    let hmenu = CreatePopupMenu();
+    let current = CURRENT_SCHEME.load(Ordering::SeqCst);
+    let cfg = bornomala_engine::AppConfig::load();
+
+    let add_checked = |menu: HMENU, id: usize, label: &str, is_checked: bool| {
+        let mut flags = MF_STRING;
+        if is_checked {
+            flags |= MF_CHECKED;
+        }
+        AppendMenuW(menu, flags, id, to_wide(label).as_ptr());
+    };
+    let add_sep = |menu: HMENU| {
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    };
+
+    if include_modes {
+        add_checked(
+            hmenu,
+            ID_MODE_UNICODE,
+            "🇧🇩  ইউনিকোড (Unicode)\tCtrl+Alt+V",
+            current == 0,
+        );
+        add_checked(
+            hmenu,
+            ID_MODE_ANSI,
+            "🇧🇩  বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
+            current == 1,
+        );
+        add_checked(
+            hmenu,
+            ID_MODE_PHONETIC,
+            "🇧🇩  ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
+            current == 2,
+        );
+        add_sep(hmenu);
+        add_checked(
+            hmenu,
+            ID_MODE_ENGLISH,
+            "🇬🇧  English (Pass-through)\tCtrl+Alt+E",
+            current == 3,
+        );
+        add_sep(hmenu);
+    }
+
+    add_checked(
+        hmenu,
+        ID_MENU_KEYBOARD,
+        "⌨  কীবোর্ড লেআউট ভিউয়ার (Visual OSK)...",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_SNIPPETS,
+        "⚡  স্নিপেট ও বাংলা তারিখ পিকার (Ctrl+;)",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_CONVERTER,
+        "🔄  রূপান্তরকারী ও কথায় (Converter)...",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_TOGGLE_DIGITS,
+        "🔢  বাংলা সংখ্যা (০–৯) মোড",
+        cfg.bangla_digits,
+    );
+    add_sep(hmenu);
+    add_checked(
+        hmenu,
+        ID_MENU_SETTINGS,
+        "⚙  কনফিগারেশন ও সেটিংস (Settings)...",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_CHANGELOG,
+        "✨  নতুন পরিবর্তনসমূহ (What's New)",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_ABOUT,
+        "ℹ  বর্ণমালা পরিচিতি (About Bornomala)...",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_TRAY,
+        "⬇  টাস্কবারে পাঠান (Send to system tray)",
+        false,
+    );
+    add_checked(
+        hmenu,
+        ID_MENU_UPDATE,
+        "🔄  আপডেট পরীক্ষা করুন (Check for Updates)...",
+        false,
+    );
+    add_sep(hmenu);
+    add_checked(hmenu, ID_MENU_EXIT, "✕  প্রস্থান (Exit Bornomala)", false);
+
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(
+        hmenu,
+        0,
+        screen_pt.x,
+        screen_pt.y,
+        0,
+        hwnd,
+        std::ptr::null(),
+    );
+    DestroyMenu(hmenu);
 }
 
 unsafe extern "system" fn toolbar_wnd_proc(
@@ -230,9 +361,19 @@ unsafe extern "system" fn toolbar_wnd_proc(
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
 
-            let color_green = rgb(6, 106, 74); // #066a4a
-            let color_paper = rgb(251, 243, 220); // #fbf3dc
+            let color_green = if th.is_dark {
+                th.header_text
+            } else {
+                rgb(6, 106, 74)
+            };
+            let color_border = if th.is_dark {
+                rgb(0, 165, 118)
+            } else {
+                rgb(6, 106, 74)
+            };
+            let color_paper = th.bg;
 
             // 1. Fill Background
             let bg_brush = CreateSolidBrush(color_paper);
@@ -241,8 +382,8 @@ unsafe extern "system" fn toolbar_wnd_proc(
             FillRect(hdc, &client_rc, bg_brush);
             DeleteObject(bg_brush);
 
-            // 2. Outer 2px Green Pill Border
-            let border_pen = CreatePen(PS_SOLID, 2, color_green);
+            // 2. Outer 2px Theme Border
+            let border_pen = CreatePen(PS_SOLID, 2, color_border);
             let parchment_brush = CreateSolidBrush(color_paper);
             let old_brush = SelectObject(hdc, parchment_brush);
             let old_pen = SelectObject(hdc, border_pen);
@@ -254,8 +395,8 @@ unsafe extern "system" fn toolbar_wnd_proc(
             // 4. Authentic Logo from logo.svg
             assets::draw_icon(hdc, IconId::Logo, 22, 4);
 
-            // 5. Divider 1 (1px green vertical line)
-            let div_pen = CreatePen(PS_SOLID, 1, color_green);
+            // 5. Divider 1 (1px vertical line)
+            let div_pen = CreatePen(PS_SOLID, 1, color_border);
             SelectObject(hdc, div_pen);
             MoveToEx(hdc, 53, 5, std::ptr::null_mut());
             LineTo(hdc, 53, 27);
@@ -281,7 +422,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
 
             // 7. Language Selector Pill [ Flag | Mode ∨ ]
             SelectObject(hdc, parchment_brush);
-            let pill_pen = CreatePen(PS_SOLID, 2, color_green);
+            let pill_pen = CreatePen(PS_SOLID, 2, color_border);
             SelectObject(hdc, pill_pen);
             RoundRect(
                 hdc,
@@ -303,11 +444,14 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 assets::draw_icon(hdc, IconId::FlagBd, 118, 10);
             }
 
-            // Mode Label text
-            let mode_text = match current {
-                0 => "Unicode",
-                1 => "Bijoy ANSI",
-                2 => "Phonetic",
+            // Mode Label text (suffix `*` indicates English numerals 0-9 active)
+            let bn_dig = BANGLA_DIGITS_BADGE.load(Ordering::Relaxed);
+            let mode_text = match (current, bn_dig) {
+                (0, true) => "Unicode",
+                (0, false) => "Uni·09",
+                (1, _) => "Bijoy ANSI",
+                (2, true) => "Phonetic",
+                (2, false) => "Pho·09",
                 _ => "English",
             };
             SetTextColor(hdc, color_green);
@@ -510,53 +654,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     y: RECT_BTN_MENU.bottom + 4,
                 };
                 ClientToScreen(hwnd, &mut screen_pt);
-
-                let hmenu = CreatePopupMenu();
-                let add_menu_item = |menu: HMENU, id: usize, label: &str| {
-                    let wide = to_wide(label);
-                    AppendMenuW(menu, MF_STRING, id, wide.as_ptr());
-                };
-                let add_sep = |menu: HMENU| {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                };
-
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_KEYBOARD,
-                    "⌨  কীবোর্ড লেআউট গাইড (Layout Guide)...",
-                );
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_SETTINGS,
-                    "⚙  কনফিগারেশন ও সেটিংস (Settings)...",
-                );
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_ABOUT,
-                    "ℹ  বর্ণমালা পরিচিতি (About Bornomala)...",
-                );
-                add_sep(hmenu);
-                add_menu_item(hmenu, ID_MENU_CONVERTER, "🔄  বাংলা রূপান্তরকারী (Converter)...");
-                add_menu_item(hmenu, ID_MENU_TRAY, "⬇  টাস্কবারে পাঠান (Send to system tray)");
-                add_menu_item(
-                    hmenu,
-                    ID_MENU_UPDATE,
-                    "🔄  আপডেট পরীক্ষা করুন (Check for Updates)...",
-                );
-                add_sep(hmenu);
-                add_menu_item(hmenu, ID_MENU_EXIT, "✕  প্রস্থান (Exit Bornomala)");
-
-                SetForegroundWindow(hwnd);
-                TrackPopupMenu(
-                    hmenu,
-                    0,
-                    screen_pt.x,
-                    screen_pt.y,
-                    0,
-                    hwnd,
-                    std::ptr::null(),
-                );
-                DestroyMenu(hmenu);
+                show_toolbar_popup_menu(hwnd, screen_pt, false);
                 return 0;
             }
 
@@ -575,99 +673,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
         WM_RBUTTONUP => {
             let mut screen_pt: POINT = std::mem::zeroed();
             GetCursorPos(&mut screen_pt);
-
-            let hmenu = CreatePopupMenu();
-            let current = CURRENT_SCHEME.load(Ordering::SeqCst);
-
-            let add_menu_item = |menu: HMENU, id: usize, label: &str, is_checked: bool| {
-                let mut flags = MF_STRING;
-                if is_checked {
-                    flags |= MF_CHECKED;
-                }
-                let wide = to_wide(label);
-                AppendMenuW(menu, flags, id, wide.as_ptr());
-            };
-            let add_sep = |menu: HMENU| {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            };
-
-            add_menu_item(
-                hmenu,
-                ID_MODE_UNICODE,
-                "🇧🇩  ইউনিকোড (Unicode)\tCtrl+Alt+V",
-                current == 0,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MODE_ANSI,
-                "🇧🇩  বিজয় এএনএসআই (Bijoy ANSI)\tCtrl+Alt+B",
-                current == 1,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MODE_PHONETIC,
-                "🇧🇩  ফোনেটিক (Avro Phonetic)\tF12 / Ctrl+Space",
-                current == 2,
-            );
-            add_sep(hmenu);
-            add_menu_item(
-                hmenu,
-                ID_MODE_ENGLISH,
-                "🇬🇧  English (Pass-through)\tCtrl+Alt+E",
-                current == 3,
-            );
-            add_sep(hmenu);
-            add_menu_item(
-                hmenu,
-                ID_MENU_KEYBOARD,
-                "⌨  কীবোর্ড লেআউট গাইড (Layout Guide)...",
-                false,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MENU_SETTINGS,
-                "⚙  কনফিগারেশন ও সেটিংস (Settings)...",
-                false,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MENU_ABOUT,
-                "ℹ  বর্ণমালা পরিচিতি (About Bornomala)...",
-                false,
-            );
-            add_sep(hmenu);
-            add_menu_item(
-                hmenu,
-                ID_MENU_CONVERTER,
-                "🔄  বাংলা রূপান্তরকারী (Converter)...",
-                false,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MENU_TRAY,
-                "⬇  টাস্কবারে পাঠান (Send to system tray)",
-                false,
-            );
-            add_menu_item(
-                hmenu,
-                ID_MENU_UPDATE,
-                "🔄  আপডেট পরীক্ষা করুন (Check for Updates)...",
-                false,
-            );
-            add_sep(hmenu);
-            add_menu_item(hmenu, ID_MENU_EXIT, "✕  প্রস্থান (Exit Bornomala)", false);
-
-            SetForegroundWindow(hwnd);
-            TrackPopupMenu(
-                hmenu,
-                0,
-                screen_pt.x,
-                screen_pt.y,
-                0,
-                hwnd,
-                std::ptr::null(),
-            );
-            DestroyMenu(hmenu);
+            show_toolbar_popup_menu(hwnd, screen_pt, true);
             0
         }
 
@@ -693,18 +699,16 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     super::minimize_toolbar_to_tray();
                 }
                 ID_MENU_KEYBOARD => {
-                    let title = to_wide("বর্ণমালা — কীবোর্ড লেআউট গাইড");
-                    let msg = to_wide(
-                        "বর্ণমালা কীবোর্ড শর্টকাটসমূহ:\n\n\
-                        • Ctrl + Alt + V : ক্লাসিক ইউনিকোড মোড\n\
-                        • Ctrl + Alt + B : বিজয় এএনএসআই মোড (SutonnyMJ)\n\
-                        • F12 বা Ctrl + Space : ফোনেটিক বাংলা মোড\n\
-                        • Ctrl + Alt + E : ইংরেজি (Pass-through)\n\n\
-                        যুক্তবর্ণ লেখার নিয়ম:\n\
-                        প্রথম বর্ণ + G (হসন্ত) + দ্বিতীয় বর্ণ\n\
-                        উদাহরণ: k + g + k = ক্ক, k + g + t = ক্ত",
-                    );
-                    MessageBoxW(hwnd, msg.as_ptr(), title.as_ptr(), 0x00000040);
+                    super::layout_viewer::LayoutViewerWindow::open();
+                }
+                ID_MENU_SNIPPETS => {
+                    super::snippet_picker::SnippetPickerWindow::open(GetForegroundWindow());
+                }
+                ID_MENU_TOGGLE_DIGITS => {
+                    super::hook::KeyboardHook::toggle_bangla_digits();
+                }
+                ID_MENU_CHANGELOG => {
+                    super::changelog::ChangelogWindow::open(false);
                 }
                 ID_MENU_SETTINGS => {
                     super::settings::SettingsWindow::open();

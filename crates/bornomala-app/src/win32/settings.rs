@@ -1,23 +1,28 @@
-//! Bornomala Authentic Desi Settings & Configuration Window
-//!
-//! Provides full user customization for:
-//! 1. General & Startup Behavior (Start in tray, Auto-launch on boot, Splash screen, Default mode)
-//! 2. Custom Hotkeys & Commands (Phonetic toggle, Unicode, ANSI, English, Converter)
-//! 3. Phonetic Rules & Text Expansion (Auto-Dari, Smart Juktoborno, Word Suggestions, Custom rules)
-//! 4. Automatic Updates & Manual Checking
-//!
-//! Styled in authentic Desi Bengali theme: Forest Green (#066a4a), Crimson Red (#e02f2d),
-//! and warm Parchment (#fef7de / #fbf3dc).
+//! Bornomala 4-Tab Settings, Font Previewer/Repair, Layout Importer & Theme Configuration Window.
 
 use super::api::*;
-use super::assets::{self, IconId};
-use bornomala_engine::{AppConfig, CustomRule};
+use super::theme::WinTheme;
+use bornomala_engine::{
+    AppConfig, AppProfileManager, CustomRule, LayoutRegistry, PRELOADED_FONTS,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 static mut SETTINGS_HWND: HWND = 0;
-static CURRENT_CONFIG: Mutex<Option<AppConfig>> = Mutex::new(None);
+static CURRENT_TAB: AtomicUsize = AtomicUsize::new(0);
+static SELECTED_FONT_IDX: AtomicUsize = AtomicUsize::new(0);
+static LOADED_PRIVATE_FONTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LAYOUT_IDS_CACHE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-// Control IDs
+// Tab buttons
+const ID_TAB_GENERAL: usize = 4000;
+const ID_TAB_SHORTCUTS: usize = 4090;
+const ID_TAB_FONTS_THEME: usize = 4091;
+const ID_TAB_UPDATES_TSF: usize = 4092;
+
+// Tab 0: General & Modes
 const ID_CHK_START_TRAY: usize = 4001;
 const ID_CHK_AUTO_START: usize = 4002;
 const ID_CHK_SHOW_SPLASH: usize = 4003;
@@ -25,21 +30,46 @@ const ID_RADIO_MODE_EN: usize = 4004;
 const ID_RADIO_MODE_UNI: usize = 4005;
 const ID_RADIO_MODE_ANSI: usize = 4006;
 const ID_RADIO_MODE_PHO: usize = 4007;
+const ID_CHK_PER_APP: usize = 4008;
+const ID_EDIT_PER_APP_RULES: usize = 4009;
+const ID_CHK_BANGLA_DIGITS: usize = 4010;
+const ID_CHK_ATOMIC_BS: usize = 4016;
+const ID_CB_LAYOUT: usize = 4017;
+const ID_BTN_IMPORT_LAYOUT: usize = 4018;
 
+// Tab 1: Phonetic, Hotkeys & Snippets
 const ID_EDIT_HK_PHONETIC: usize = 4011;
 const ID_EDIT_HK_UNICODE: usize = 4012;
 const ID_EDIT_HK_ANSI: usize = 4013;
 const ID_EDIT_HK_ENGLISH: usize = 4014;
 const ID_EDIT_HK_CONVERTER: usize = 4015;
-
+const ID_EDIT_HK_INLINE_CONV: usize = 4050;
+const ID_EDIT_HK_KOTHAY: usize = 4051;
+const ID_EDIT_HK_SNIPPET: usize = 4052;
+const ID_EDIT_KOTHAY_TRIG: usize = 4053;
 const ID_CHK_AUTO_DARI: usize = 4021;
 const ID_CHK_SMART_JUKTO: usize = 4022;
 const ID_CHK_SUGGESTIONS: usize = 4023;
+const ID_CHK_ALIASES: usize = 4025;
 const ID_EDIT_CUSTOM_RULES: usize = 4024;
+const ID_EDIT_CUSTOM_SNIPPETS: usize = 4026;
 
+// Tab 2: Theme & Fonts
+const ID_RADIO_THEME_LIGHT: usize = 4060;
+const ID_RADIO_THEME_DARK: usize = 4061;
+const ID_RADIO_THEME_HC: usize = 4062;
+const ID_LB_FONTS: usize = 4063;
+const ID_BTN_REPAIR_FONTS: usize = 4064;
+const ID_LBL_FONT_INFO: usize = 4065;
+
+// Tab 3: Updates & TSF
 const ID_CHK_AUTO_UPDATE: usize = 4031;
 const ID_BTN_CHECK_UPDATE_NOW: usize = 4032;
+const ID_BTN_OPEN_CHANGELOG: usize = 4033;
+const ID_LBL_TSF_STATUS: usize = 4034;
+const ID_BTN_REG_TSF: usize = 4035;
 
+// Footer Buttons
 const ID_BTN_SAVE: usize = 4041;
 const ID_BTN_CANCEL: usize = 4042;
 const ID_BTN_RESET_DEFAULTS: usize = 4043;
@@ -57,21 +87,21 @@ impl SettingsWindow {
 
             let hinst = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("BornomalaSettingsClass");
+            let th = WinTheme::current();
 
             let mut wc: WNDCLASSEXW = std::mem::zeroed();
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(settings_wnd_proc);
             wc.hInstance = hinst;
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
-            wc.hbrBackground = CreateSolidBrush(rgb(251, 243, 220)); // Parchment #fbf3dc
+            wc.hbrBackground = CreateSolidBrush(th.bg);
             wc.lpszClassName = class_name.as_ptr();
-
             RegisterClassExW(&wc);
 
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let width = 640;
-            let height = 540;
+            let width = 690;
+            let height = 600;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
 
@@ -92,9 +122,338 @@ impl SettingsWindow {
             );
 
             SETTINGS_HWND = hwnd;
+            WinTheme::apply_dwm_titlebar(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
+    }
+
+    pub fn reload_theme() {
+        unsafe {
+            if SETTINGS_HWND != 0 {
+                WinTheme::apply_dwm_titlebar(SETTINGS_HWND);
+                InvalidateRect(SETTINGS_HWND, std::ptr::null(), TRUE);
+            }
+        }
+    }
+}
+
+fn find_fonts_source_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p1 = dir.join("fonts");
+            if p1.exists() {
+                return Some(p1);
+            }
+            let p2 = dir.join("..").join("..").join("fonts");
+            if p2.exists() {
+                return Some(p2);
+            }
+        }
+    }
+    let fallback = PathBuf::from(r"C:\Program Files\Bornomala\fonts");
+    if fallback.exists() {
+        Some(fallback)
+    } else {
+        None
+    }
+}
+
+fn is_font_installed(filename: &str) -> bool {
+    if let Ok(windir) = std::env::var("WINDIR") {
+        if Path::new(&windir).join("Fonts").join(filename).exists() {
+            return true;
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if Path::new(&local)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Fonts")
+            .join(filename)
+            .exists()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+unsafe fn preload_private_fonts_for_preview() {
+    let Some(dir) = find_fonts_source_dir() else {
+        return;
+    };
+    if let Ok(mut guard) = LOADED_PRIVATE_FONTS.lock() {
+        for f in PRELOADED_FONTS {
+            if guard.iter().any(|x| x == f.filename) {
+                continue;
+            }
+            let path = dir.join(f.filename);
+            if path.exists() {
+                let wide = to_wide(&path.to_string_lossy());
+                if AddFontResourceExW(wide.as_ptr(), FR_PRIVATE, std::ptr::null_mut()) > 0 {
+                    guard.push(f.filename.to_string());
+                }
+            }
+        }
+    }
+}
+
+unsafe fn populate_fonts_listbox(hwnd: HWND) {
+    let lb = GetDlgItem(hwnd, ID_LB_FONTS as i32);
+    if lb == 0 {
+        return;
+    }
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    for f in PRELOADED_FONTS {
+        let status = if is_font_installed(f.filename) {
+            "✓"
+        } else {
+            "!"
+        };
+        let row = format!("[{}] {} ({})", status, f.font_name, f.filename);
+        SendMessageW(lb, LB_ADDSTRING, 0, to_wide(&row).as_ptr() as LPARAM);
+    }
+    let idx = SELECTED_FONT_IDX.load(Ordering::SeqCst).min(PRELOADED_FONTS.len() - 1);
+    SendMessageW(lb, LB_SETCURSEL, idx, 0);
+    update_selected_font_info(hwnd);
+}
+
+unsafe fn update_selected_font_info(hwnd: HWND) {
+    let idx = SELECTED_FONT_IDX.load(Ordering::SeqCst).min(PRELOADED_FONTS.len() - 1);
+    let pf = &PRELOADED_FONTS[idx];
+    let st = if is_font_installed(pf.filename) {
+        "উইন্ডোজে ইনস্টল করা আছে"
+    } else {
+        "সিস্টেমে পাওয়া যায়নি — নিচের বাটনে ইনস্টল করুন"
+    };
+    let info = format!("{} — {} | অবস্থা: {}", pf.font_name, pf.description_bn, st);
+    SetWindowTextW(GetDlgItem(hwnd, ID_LBL_FONT_INFO as i32), to_wide(&info).as_ptr());
+    InvalidateRect(hwnd, std::ptr::null(), TRUE);
+}
+
+unsafe fn repair_or_install_missing_fonts(hwnd: HWND) {
+    let Some(src_dir) = find_fonts_source_dir() else {
+        MessageBoxW(
+            hwnd,
+            to_wide("বান্ডেলকৃত fonts ফোল্ডার খুঁজে পাওয়া যায়নি।").as_ptr(),
+            to_wide("ফন্ট ত্রুটি").as_ptr(),
+            0x00000010,
+        );
+        return;
+    };
+    let dest_dir = if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts")
+    } else {
+        MessageBoxW(
+            hwnd,
+            to_wide("LOCALAPPDATA পাথ নির্ধারণ করা যায়নি।").as_ptr(),
+            to_wide("ফন্ট ত্রুটি").as_ptr(),
+            0x00000010,
+        );
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dest_dir);
+
+    let mut copied = 0usize;
+    for f in PRELOADED_FONTS {
+        let src = src_dir.join(f.filename);
+        if !src.exists() {
+            continue;
+        }
+        let dest = dest_dir.join(f.filename);
+        if !is_font_installed(f.filename) || !dest.exists() {
+            if std::fs::copy(&src, &dest).is_ok() {
+                let dest_str = dest.to_string_lossy().to_string();
+                let _ = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+                        "/v",
+                        f.registry_name,
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &dest_str,
+                        "/f",
+                    ])
+                    .status();
+                let _ = AddFontResourceW(to_wide(&dest_str).as_ptr());
+                copied += 1;
+            }
+        }
+    }
+    SendMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
+    populate_fonts_listbox(hwnd);
+    let msg = if copied > 0 {
+        format!("সফলভাবে {} টি বাংলা ফন্ট ইনস্টল ও মেরামত করা হয়েছে!", copied)
+    } else {
+        "সকল ১০টি প্রিলোডেড বাংলা ফন্ট ইতিমধ্যেই সঠিকভাবে ইনস্টল আছে।".to_string()
+    };
+    MessageBoxW(hwnd, to_wide(&msg).as_ptr(), to_wide("ফন্ট মেরামত সম্পন্ন").as_ptr(), 0x00000040);
+}
+
+fn check_tsf_registered() -> bool {
+    std::process::Command::new("reg")
+        .args(["query", r"HKCR\CLSID\{7B8961D0-2A41-4E6A-91D0-006A4E202611}"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+unsafe fn refresh_layout_combo(hwnd: HWND, active_id: &str) {
+    let cb = GetDlgItem(hwnd, ID_CB_LAYOUT as i32);
+    if cb == 0 {
+        return;
+    }
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    let layouts = LayoutRegistry::available_unicode_layouts();
+    let mut ids = Vec::with_capacity(layouts.len());
+    let mut sel_idx = 0usize;
+    for (i, lay) in layouts.iter().enumerate() {
+        if lay.metadata.id.eq_ignore_ascii_case(active_id) {
+            sel_idx = i;
+        }
+        let label = format!("{} ({})", lay.metadata.name, lay.metadata.id);
+        SendMessageW(cb, CB_ADDSTRING, 0, to_wide(&label).as_ptr() as LPARAM);
+        ids.push(lay.metadata.id.clone());
+    }
+    if let Ok(mut guard) = LAYOUT_IDS_CACHE.lock() {
+        *guard = ids;
+    }
+    SendMessageW(cb, CB_SETCURSEL, sel_idx, 0);
+}
+
+const TAB0_IDS: &[usize] = &[
+    ID_CHK_START_TRAY,
+    ID_CHK_AUTO_START,
+    ID_CHK_SHOW_SPLASH,
+    ID_RADIO_MODE_EN,
+    ID_RADIO_MODE_UNI,
+    ID_RADIO_MODE_ANSI,
+    ID_RADIO_MODE_PHO,
+    ID_CHK_PER_APP,
+    ID_EDIT_PER_APP_RULES,
+    ID_CHK_BANGLA_DIGITS,
+    ID_CHK_ATOMIC_BS,
+    ID_CB_LAYOUT,
+    ID_BTN_IMPORT_LAYOUT,
+];
+
+const TAB1_IDS: &[usize] = &[
+    ID_EDIT_HK_PHONETIC,
+    ID_EDIT_HK_UNICODE,
+    ID_EDIT_HK_ANSI,
+    ID_EDIT_HK_ENGLISH,
+    ID_EDIT_HK_CONVERTER,
+    ID_EDIT_HK_INLINE_CONV,
+    ID_EDIT_HK_KOTHAY,
+    ID_EDIT_HK_SNIPPET,
+    ID_EDIT_KOTHAY_TRIG,
+    ID_CHK_AUTO_DARI,
+    ID_CHK_SMART_JUKTO,
+    ID_CHK_SUGGESTIONS,
+    ID_CHK_ALIASES,
+    ID_EDIT_CUSTOM_RULES,
+    ID_EDIT_CUSTOM_SNIPPETS,
+];
+
+const TAB2_IDS: &[usize] = &[
+    ID_RADIO_THEME_LIGHT,
+    ID_RADIO_THEME_DARK,
+    ID_RADIO_THEME_HC,
+    ID_LB_FONTS,
+    ID_BTN_REPAIR_FONTS,
+    ID_LBL_FONT_INFO,
+];
+
+const TAB3_IDS: &[usize] = &[
+    ID_CHK_AUTO_UPDATE,
+    ID_BTN_CHECK_UPDATE_NOW,
+    ID_BTN_OPEN_CHANGELOG,
+    ID_LBL_TSF_STATUS,
+    ID_BTN_REG_TSF,
+];
+
+// Static helper label control ID ranges per tab: 4500..4599 for tab labels
+const TAB_LBL_START: &[usize; 4] = &[4500, 4520, 4540, 4560];
+static mut TAB_LBL_COUNTS: [usize; 4] = [0; 4];
+
+unsafe fn switch_settings_tab(hwnd: HWND, tab: usize) {
+    CURRENT_TAB.store(tab, Ordering::SeqCst);
+    let groups = [TAB0_IDS, TAB1_IDS, TAB2_IDS, TAB3_IDS];
+    for (t_idx, ids) in groups.iter().enumerate() {
+        let cmd = if t_idx == tab { SW_SHOW } else { SW_HIDE };
+        for &cid in *ids {
+            let h = GetDlgItem(hwnd, cid as i32);
+            if h != 0 {
+                ShowWindow(h, cmd);
+            }
+        }
+        for k in 0..TAB_LBL_COUNTS[t_idx] {
+            let h = GetDlgItem(hwnd, (TAB_LBL_START[t_idx] + k) as i32);
+            if h != 0 {
+                ShowWindow(h, cmd);
+            }
+        }
+    }
+    InvalidateRect(hwnd, std::ptr::null(), TRUE);
+}
+
+unsafe fn set_check(hwnd: HWND, id: usize, val: bool) {
+    let h = GetDlgItem(hwnd, id as i32);
+    if h != 0 {
+        SendMessageW(
+            h,
+            BM_SETCHECK,
+            if val { BST_CHECKED } else { BST_UNCHECKED } as WPARAM,
+            0,
+        );
+    }
+}
+
+unsafe fn get_check(hwnd: HWND, id: usize) -> bool {
+    let h = GetDlgItem(hwnd, id as i32);
+    h != 0 && SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED
+}
+
+unsafe fn get_edit_str(hwnd: HWND, id: usize) -> String {
+    let h = GetDlgItem(hwnd, id as i32);
+    if h == 0 {
+        return String::new();
+    }
+    let len = SendMessageW(h, WM_GETTEXTLENGTH, 0, 0) as usize;
+    let mut buf = vec![0u16; len + 1];
+    SendMessageW(h, WM_GETTEXT, (len + 1) as WPARAM, buf.as_mut_ptr() as LPARAM);
+    String::from_utf16_lossy(&buf[..len]).trim().to_string()
+}
+
+unsafe fn set_edit_str(hwnd: HWND, id: usize, txt: &str) {
+    let h = GetDlgItem(hwnd, id as i32);
+    if h != 0 {
+        SendMessageW(h, WM_SETTEXT, 0, to_wide(txt).as_ptr() as LPARAM);
+    }
+}
+
+unsafe fn prompt_import_layout_json(owner: HWND) -> Option<PathBuf> {
+    let mut file_buf = vec![0u16; 1024];
+    let filter: Vec<u16> = "Layout JSON (*.json)\0*.json\0All Files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title = to_wide("কাস্টম কীবোর্ড লেআউট (.json) নির্বাচন করুন");
+    let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file_buf.as_mut_ptr();
+    ofn.nMaxFile = file_buf.len() as u32;
+    ofn.lpstrTitle = title.as_ptr();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if GetOpenFileNameW(&mut ofn) != 0 {
+        let len = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..len])))
+    } else {
+        None
     }
 }
 
@@ -108,165 +467,133 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_CREATE => {
             let hinst = GetModuleHandleW(std::ptr::null());
             let config = AppConfig::load();
-            if let Ok(mut lock) = CURRENT_CONFIG.lock() {
-                *lock = Some(config.clone());
-            }
+            TAB_LBL_COUNTS = [0; 4];
 
-            let font_label = CreateFontW(
-                -13,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            let font_normal = CreateFontW(
-                -12,
-                0,
-                0,
-                0,
-                FW_NORMAL,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
+            let f_bold = WinTheme::create_nirmala_font(-13, FW_BOLD);
+            let f_norm = WinTheme::create_nirmala_font(-12, FW_NORMAL);
 
-            // ================================================================
-            // SECTION 1: সাধারণ ও স্টার্টআপ (General & Startup)
-            // ================================================================
-            let chk_tray = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("টাস্কবার / সিস্টেম ট্রে-তে শুরু করুন (Start minimized in tray)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                30,
-                95,
-                340,
-                22,
-                hwnd,
-                ID_CHK_START_TRAY,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_tray, WM_SETFONT, font_normal, 1);
-            if config.toolbar_minimized {
-                SendMessageW(chk_tray, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
+            let mk_tab = |x: i32, w: i32, text: &str, id: usize| {
+                let b = CreateWindowExW(
+                    0,
+                    to_wide("BUTTON").as_ptr(),
+                    to_wide(text).as_ptr(),
+                    WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                    x,
+                    66,
+                    w,
+                    30,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(b, WM_SETFONT, f_bold, 1);
+            };
+            mk_tab(18, 152, "⚙ সাধারণ ও মোড", ID_TAB_GENERAL);
+            mk_tab(176, 168, "⌨ শর্টকাট ও স্নিপেট", ID_TAB_SHORTCUTS);
+            mk_tab(350, 156, "🎨 থিম ও ফন্ট", ID_TAB_FONTS_THEME);
+            mk_tab(512, 152, "🔄 আপডেট ও TSF", ID_TAB_UPDATES_TSF);
 
-            let chk_autostart = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("কম্পিউটার চালুর সাথে স্বয়ংক্রিয়ভাবে চালু করুন (Auto-launch on startup)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                30,
-                120,
-                360,
-                22,
-                hwnd,
-                ID_CHK_AUTO_START,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_autostart, WM_SETFONT, font_normal, 1);
-            if config.launch_on_startup {
-                SendMessageW(chk_autostart, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
+            let mk_lbl = |tab: usize, x: i32, y: i32, w: i32, h: i32, txt: &str, bold: bool| {
+                let id = TAB_LBL_START[tab] + TAB_LBL_COUNTS[tab];
+                TAB_LBL_COUNTS[tab] += 1;
+                let s = CreateWindowExW(
+                    0,
+                    to_wide("STATIC").as_ptr(),
+                    to_wide(txt).as_ptr(),
+                    WS_CHILD,
+                    x,
+                    y,
+                    w,
+                    h,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(s, WM_SETFONT, if bold { f_bold } else { f_norm }, 1);
+            };
 
-            let chk_splash = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("স্টার্টআপ স্প্ল্যাশ স্ক্রিন দেখান (Show authentic startup screen)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                30,
-                145,
-                340,
-                22,
-                hwnd,
-                ID_CHK_SHOW_SPLASH,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_splash, WM_SETFONT, font_normal, 1);
-            if config.show_splash_screen {
-                SendMessageW(chk_splash, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
+            let mk_chk = |x: i32, y: i32, w: i32, txt: &str, id: usize, checked: bool| {
+                let c = CreateWindowExW(
+                    0,
+                    to_wide("BUTTON").as_ptr(),
+                    to_wide(txt).as_ptr(),
+                    WS_CHILD | BS_AUTOCHECKBOX,
+                    x,
+                    y,
+                    w,
+                    22,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(c, WM_SETFONT, f_norm, 1);
+                if checked {
+                    SendMessageW(c, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
+                }
+            };
 
-            // Default Mode Radios
-            let r_en = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("ইংরেজি (EN)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                160,
-                175,
-                95,
-                22,
-                hwnd,
-                ID_RADIO_MODE_EN,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            let r_uni = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("ইউনিকোড").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                260,
-                175,
-                80,
-                22,
-                hwnd,
-                ID_RADIO_MODE_UNI,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            let r_ansi = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("বিজয় এএনএসআই").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                345,
-                175,
-                115,
-                22,
-                hwnd,
-                ID_RADIO_MODE_ANSI,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            let r_pho = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("ফোনেটিক").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                465,
-                175,
-                80,
-                22,
-                hwnd,
-                ID_RADIO_MODE_PHO,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(r_en, WM_SETFONT, font_normal, 1);
-            SendMessageW(r_uni, WM_SETFONT, font_normal, 1);
-            SendMessageW(r_ansi, WM_SETFONT, font_normal, 1);
-            SendMessageW(r_pho, WM_SETFONT, font_normal, 1);
+            let mk_radio = |x: i32, y: i32, w: i32, txt: &str, id: usize, group: bool| {
+                let st = WS_CHILD | BS_AUTORADIOBUTTON | if group { 0x0002_0000 } else { 0 };
+                let r = CreateWindowExW(
+                    0,
+                    to_wide("BUTTON").as_ptr(),
+                    to_wide(txt).as_ptr(),
+                    st,
+                    x,
+                    y,
+                    w,
+                    22,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(r, WM_SETFONT, f_norm, 1);
+                r
+            };
 
+            let mk_edit = |x: i32, y: i32, w: i32, h: i32, id: usize, txt: &str, multi: bool| {
+                let st = WS_CHILD
+                    | WS_BORDER
+                    | ES_AUTOHSCROLL
+                    | if multi {
+                        WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN
+                    } else {
+                        0
+                    };
+                let e = CreateWindowExW(
+                    0,
+                    to_wide("EDIT").as_ptr(),
+                    to_wide(txt).as_ptr(),
+                    st,
+                    x,
+                    y,
+                    w,
+                    h,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(e, WM_SETFONT, f_norm, 1);
+            };
+
+            // ==============================================================
+            // TAB 0: General, Numerals, Backspace, Layouts, Per-App (Default OFF)
+            // ==============================================================
+            mk_lbl(0, 24, 108, 400, 20, "১. স্টার্টআপ ও প্রারম্ভিক টাইপিং মোড:", true);
+            mk_chk(28, 132, 420, "ট্রে-তে মিনিমাইজ হয়ে শুরু করুন (Start minimized in tray)", ID_CHK_START_TRAY, config.toolbar_minimized);
+            mk_chk(28, 156, 420, "কম্পিউটার চালুর সাথে স্বয়ংক্রিয়ভাবে চালু করুন (Launch on startup)", ID_CHK_AUTO_START, config.launch_on_startup);
+            mk_chk(28, 180, 420, "স্টার্টআপ স্প্ল্যাশ স্ক্রিন দেখান (Show splash artwork)", ID_CHK_SHOW_SPLASH, config.show_splash_screen);
+
+            mk_lbl(0, 28, 210, 150, 20, "ডিফল্ট মোড:", true);
+            let r_en = mk_radio(180, 208, 100, "English", ID_RADIO_MODE_EN, true);
+            let r_uni = mk_radio(285, 208, 105, "ইউনিকোড", ID_RADIO_MODE_UNI, false);
+            let r_ansi = mk_radio(395, 208, 120, "বিজয় ANSI", ID_RADIO_MODE_ANSI, false);
+            let r_pho = mk_radio(520, 208, 110, "ফোনেটিক", ID_RADIO_MODE_PHO, false);
             match config.default_mode.as_str() {
                 "unicode" => SendMessageW(r_uni, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
                 "ansi" => SendMessageW(r_ansi, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
@@ -274,600 +601,586 @@ unsafe extern "system" fn settings_wnd_proc(
                 _ => SendMessageW(r_en, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
             };
 
-            // ================================================================
-            // SECTION 2: কীবোর্ড শর্টকাট (Hotkeys & Commands)
-            // ================================================================
-            let make_edit = |id: usize, text: &str, x: i32, y: i32, w: i32| -> HWND {
-                let h = CreateWindowExW(
-                    0,
-                    to_wide("EDIT").as_ptr(),
-                    to_wide(text).as_ptr(),
-                    WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-                    x,
-                    y,
-                    w,
-                    24,
-                    hwnd,
-                    id,
-                    hinst,
-                    std::ptr::null_mut(),
-                );
-                SendMessageW(h, WM_SETFONT, font_normal, 1);
-                h
+            mk_lbl(0, 24, 242, 400, 20, "২. সংখ্যা, ব্যাকস্পেস ও ইউনিকোড কীবোর্ড লেআউট:", true);
+            mk_chk(28, 266, 310, "বাংলা সংখ্যা ব্যবহার করুন (০–৯; বন্ধ করলে 0–9)", ID_CHK_BANGLA_DIGITS, config.bangla_digits);
+            mk_chk(350, 266, 305, "অ্যাটমিক ব্যাকস্পেস (পুরো যুক্তবর্ণ মুছুন)", ID_CHK_ATOMIC_BS, config.atomic_backspace);
+
+            mk_lbl(0, 28, 298, 175, 22, "ইউনিকোড কীবোর্ড লেআউট:", false);
+            let cb_lay = CreateWindowExW(
+                0,
+                to_wide("COMBOBOX").as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL,
+                205,
+                294,
+                290,
+                200,
+                hwnd,
+                ID_CB_LAYOUT,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(cb_lay, WM_SETFONT, f_norm, 1);
+            refresh_layout_combo(hwnd, &config.active_unicode_layout);
+
+            let btn_imp = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide("+ কাস্টম (.json)").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                505,
+                293,
+                145,
+                26,
+                hwnd,
+                ID_BTN_IMPORT_LAYOUT,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_imp, WM_SETFONT, f_norm, 1);
+
+            mk_lbl(0, 24, 336, 560, 20, "৩. অ্যাপ অনুযায়ী অটো-মোড সুইচিং (Per-App Automatic Mode Switching):", true);
+            mk_chk(
+                28,
+                360,
+                620,
+                "অ্যাপ পরিবর্তনের সাথে স্বয়ংক্রিয়ভাবে মোড পরিবর্তন চালু করুন (ডিফল্ট: বন্ধ / OFF)",
+                ID_CHK_PER_APP,
+                config.per_app_mode_switching,
+            );
+            mk_lbl(
+                0,
+                28,
+                386,
+                620,
+                18,
+                "কাস্টম অ্যাপ নিয়ম (প্রতি লাইনে app.exe = ansi | unicode | phonetic | english):",
+                false,
+            );
+            let mut app_text = String::new();
+            let mut keys: Vec<_> = config.app_profile_overrides.keys().collect();
+            keys.sort();
+            for k in keys {
+                if let Some(v) = config.app_profile_overrides.get(k) {
+                    app_text.push_str(&format!("{} = {}\r\n", k, v));
+                }
+            }
+            if app_text.is_empty() {
+                app_text = "winword.exe = ansi\r\nphotoshop.exe = ansi\r\nnotepad.exe = phonetic\r\n".to_string();
+            }
+            mk_edit(28, 408, 622, 76, ID_EDIT_PER_APP_RULES, &app_text, true);
+
+            // ==============================================================
+            // TAB 1: Phonetic, Aliases, Hotkeys, Kothay Trigger, Custom Snippets
+            // ==============================================================
+            mk_lbl(1, 24, 108, 400, 20, "১. ফোনেটিক ও সাজেশন অপশন:", true);
+            mk_chk(28, 132, 200, "স্বয়ংক্রিয় দাঁড়ি ('.' = '।')", ID_CHK_AUTO_DARI, config.auto_dari);
+            mk_chk(235, 132, 210, "স্মার্ট যুক্তবর্ণ সংযোগ", ID_CHK_SMART_JUKTO, config.smart_juktoborno);
+            mk_chk(455, 132, 200, "শব্দের পূর্বাভাস বক্স", ID_CHK_SUGGESTIONS, config.enable_suggestions);
+            mk_chk(28, 156, 560, "স্মার্ট বানান ও অ্যালিয়াস সাজেশন ('gyan' ➔ 'জ্ঞান', 'biggyan' ➔ 'বিজ্ঞান')", ID_CHK_ALIASES, config.enable_aliases);
+
+            mk_lbl(1, 24, 188, 400, 20, "২. গ্লোবাল হটকি ও ইনলাইন শর্টকাটসমূহ:", true);
+            mk_lbl(1, 28, 214, 95, 20, "ফোনেটিক:", false);
+            mk_edit(125, 211, 90, 24, ID_EDIT_HK_PHONETIC, &config.hotkey_phonetic, false);
+            mk_lbl(1, 230, 214, 95, 20, "ইউনিকোড:", false);
+            mk_edit(328, 211, 105, 24, ID_EDIT_HK_UNICODE, &config.hotkey_unicode, false);
+            mk_lbl(1, 450, 214, 90, 20, "বিজয় ANSI:", false);
+            mk_edit(545, 211, 105, 24, ID_EDIT_HK_ANSI, &config.hotkey_ansi, false);
+
+            mk_lbl(1, 28, 244, 95, 20, "ইংরেজি:", false);
+            mk_edit(125, 241, 90, 24, ID_EDIT_HK_ENGLISH, &config.hotkey_english, false);
+            mk_lbl(1, 230, 244, 95, 20, "কনভার্টার:", false);
+            mk_edit(328, 241, 105, 24, ID_EDIT_HK_CONVERTER, &config.hotkey_converter, false);
+            mk_lbl(1, 450, 244, 95, 20, "ইনলাইন কনভার্ট:", false);
+            mk_edit(545, 241, 105, 24, ID_EDIT_HK_INLINE_CONV, &config.hotkey_inline_convert, false);
+
+            mk_lbl(1, 28, 274, 95, 20, "কথায় হটকি:", false);
+            mk_edit(125, 271, 90, 24, ID_EDIT_HK_KOTHAY, &config.hotkey_kothay_inline, false);
+            mk_lbl(1, 230, 274, 95, 20, "স্নিপেট পিকার:", false);
+            mk_edit(328, 271, 105, 24, ID_EDIT_HK_SNIPPET, &config.hotkey_snippet_picker, false);
+            mk_lbl(1, 450, 274, 95, 20, "কথায় ট্রিগার:", false);
+            mk_edit(545, 271, 105, 24, ID_EDIT_KOTHAY_TRIG, &config.kothay_inline_trigger, false);
+
+            mk_lbl(1, 24, 306, 620, 18, "৩. কাস্টম ফোনেটিক শব্দ (যেমন: bng = বাংলাদেশ):", true);
+            let mut rules_txt = String::new();
+            for r in &config.custom_rules {
+                rules_txt.push_str(&format!("{} = {}\r\n", r.trigger, r.replacement));
+            }
+            mk_edit(24, 328, 626, 58, ID_EDIT_CUSTOM_RULES, &rules_txt, true);
+
+            mk_lbl(1, 24, 396, 620, 18, "৪. কাস্টম অফিস ও তারিখ স্নিপেট (যেমন: ;off = প্রধান কার্যালয়, ঢাকা):", true);
+            let mut snip_txt = String::new();
+            let mut skeys: Vec<_> = config.custom_snippets.keys().collect();
+            skeys.sort();
+            for sk in skeys {
+                if let Some(sv) = config.custom_snippets.get(sk) {
+                    snip_txt.push_str(&format!("{} = {}\r\n", sk, sv));
+                }
+            }
+            mk_edit(24, 418, 626, 66, ID_EDIT_CUSTOM_SNIPPETS, &snip_txt, true);
+
+            // ==============================================================
+            // TAB 2: Theme Switcher & Built-in Bangla Font Previewer / Repair
+            // ==============================================================
+            mk_lbl(2, 24, 108, 400, 20, "১. অ্যাপের রঙ ও থিম (Theme Mode):", true);
+            let rt_l = mk_radio(28, 134, 195, "আলো (Desi Light)", ID_RADIO_THEME_LIGHT, true);
+            let rt_d = mk_radio(235, 134, 195, "অন্ধকার (Dark Emerald)", ID_RADIO_THEME_DARK, false);
+            let rt_h = mk_radio(440, 134, 210, "হাই-কনট্রাস্ট (High Contrast)", ID_RADIO_THEME_HC, false);
+            match config.theme_mode.as_str() {
+                "dark" => SendMessageW(rt_d, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
+                "high_contrast" => SendMessageW(rt_h, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
+                _ => SendMessageW(rt_l, BM_SETCHECK, BST_CHECKED as WPARAM, 0),
             };
 
-            make_edit(ID_EDIT_HK_PHONETIC, &config.hotkey_phonetic, 130, 230, 80);
-            make_edit(ID_EDIT_HK_UNICODE, &config.hotkey_unicode, 310, 230, 95);
-            make_edit(ID_EDIT_HK_ANSI, &config.hotkey_ansi, 500, 230, 95);
-            make_edit(ID_EDIT_HK_ENGLISH, &config.hotkey_english, 130, 262, 95);
-            make_edit(ID_EDIT_HK_CONVERTER, &config.hotkey_converter, 340, 262, 95);
+            mk_lbl(2, 24, 170, 560, 20, "২. বিল্ট-ইন বাংলা ফন্ট প্রিভিউয়ার ও মেরামত (১০টি প্রিলোডেড ফন্ট):", true);
+            let lb_fonts = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                to_wide("LISTBOX").as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                28,
+                196,
+                622,
+                122,
+                hwnd,
+                ID_LB_FONTS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(lb_fonts, WM_SETFONT, f_norm, 1);
 
-            // ================================================================
-            // SECTION 3: টাইপিং রুলস ও কাস্টম কমান্ড (Rules & Expansion)
-            // ================================================================
-            let chk_dari = CreateWindowExW(
+            let lbl_finfo = CreateWindowExW(
+                0,
+                to_wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                WS_CHILD,
+                28,
+                326,
+                622,
+                20,
+                hwnd,
+                ID_LBL_FONT_INFO,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(lbl_finfo, WM_SETFONT, f_bold, 1);
+
+            let btn_repair = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("স্বয়ংক্রিয় দাঁড়ি ('.' = '।')").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                30,
-                316,
+                to_wide("🔧 অনুপস্থিত ফন্ট ইনস্টল ও মেরামত করুন (Install/Repair Fonts)").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                28,
+                448,
+                622,
+                34,
+                hwnd,
+                ID_BTN_REPAIR_FONTS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_repair, WM_SETFONT, f_bold, 1);
+
+            preload_private_fonts_for_preview();
+            populate_fonts_listbox(hwnd);
+
+            // ==============================================================
+            // TAB 3: Updates, Changelog & Native Windows TSF COM Registration
+            // ==============================================================
+            mk_lbl(3, 24, 108, 450, 20, "১. স্বয়ংক্রিয় আপডেট ও পরিবর্তনসমূহ:", true);
+            mk_chk(28, 136, 420, "চালু করার সময় স্বয়ংক্রিয়ভাবে নতুন ভার্সন পরীক্ষা করুন", ID_CHK_AUTO_UPDATE, config.auto_check_updates);
+
+            let btn_up = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide("🔄 এখনই আপডেট পরীক্ষা করুন (Check Now)").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                28,
                 170,
-                22,
-                hwnd,
-                ID_CHK_AUTO_DARI,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_dari, WM_SETFONT, font_normal, 1);
-            if config.auto_dari {
-                SendMessageW(chk_dari, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
-
-            let chk_jukto = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("স্মার্ট যুক্তবর্ণ সংযোগ (Auto-join)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                205,
-                316,
-                205,
-                22,
-                hwnd,
-                ID_CHK_SMART_JUKTO,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_jukto, WM_SETFONT, font_normal, 1);
-            if config.smart_juktoborno {
-                SendMessageW(chk_jukto, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
-
-            let chk_sug = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("শব্দের পূর্বাভাস (Suggestions)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                415,
-                316,
-                185,
-                22,
-                hwnd,
-                ID_CHK_SUGGESTIONS,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_sug, WM_SETFONT, font_normal, 1);
-            if config.enable_suggestions {
-                SendMessageW(chk_sug, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
-
-            // Custom expansion rules (Multiline edit)
-            let mut rules_text = String::new();
-            for rule in &config.custom_rules {
-                rules_text.push_str(&format!("{} = {}\r\n", rule.trigger, rule.replacement));
-            }
-            let edit_rules = CreateWindowExW(
-                0,
-                to_wide("EDIT").as_ptr(),
-                to_wide(&rules_text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-                30,
-                370,
-                560,
-                48,
-                hwnd,
-                ID_EDIT_CUSTOM_RULES,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(edit_rules, WM_SETFONT, font_normal, 1);
-
-            // ================================================================
-            // SECTION 4: আপডেট ও চেক বাটন (Updates)
-            // ================================================================
-            let chk_up = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("চালু করার সময় স্বয়ংক্রিয়ভাবে আপডেট পরীক্ষা করুন").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                30,
-                442,
-                330,
-                22,
-                hwnd,
-                ID_CHK_AUTO_UPDATE,
-                hinst,
-                std::ptr::null_mut(),
-            );
-            SendMessageW(chk_up, WM_SETFONT, font_normal, 1);
-            if config.auto_check_updates {
-                SendMessageW(chk_up, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
-            }
-
-            let btn_chk_now = CreateWindowExW(
-                0,
-                to_wide("BUTTON").as_ptr(),
-                to_wide("আপডেট চেক করুন (Check Now)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                370,
-                440,
-                220,
-                26,
+                280,
+                34,
                 hwnd,
                 ID_BTN_CHECK_UPDATE_NOW,
                 hinst,
                 std::ptr::null_mut(),
             );
-            SendMessageW(btn_chk_now, WM_SETFONT, font_normal, 1);
+            SendMessageW(btn_up, WM_SETFONT, f_bold, 1);
 
-            // ================================================================
-            // FOOTER BUTTONS
-            // ================================================================
-            let btn_save = CreateWindowExW(
+            let btn_cl = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("সংরক্ষণ করুন (Save Settings)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                340,
-                485,
+                to_wide("✨ নতুন পরিবর্তনসমূহ দেখুন (Changelog)").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                322,
                 170,
-                38,
+                280,
+                34,
                 hwnd,
-                ID_BTN_SAVE,
+                ID_BTN_OPEN_CHANGELOG,
                 hinst,
                 std::ptr::null_mut(),
             );
-            SendMessageW(btn_save, WM_SETFONT, font_label, 1);
+            SendMessageW(btn_cl, WM_SETFONT, f_bold, 1);
 
-            let btn_cancel = CreateWindowExW(
+            mk_lbl(3, 24, 224, 520, 20, "২. নেটিভ Windows TSF COM টেক্সট সার্ভিস (Modern Windows IME):", true);
+            let tsf_ok = check_tsf_registered();
+            let tsf_txt = if tsf_ok {
+                "অবস্থা: ✓ bornomala_tsf.dll উইন্ডোজ TSF-এ সঠিকভাবে নিবন্ধিত রয়েছে।"
+            } else {
+                "অবস্থা: ⚠ TSF COM নিবন্ধন পাওয়া যায়নি (ফলে গ্লোবাল হুক ব্যাকআপ মোডে চলছে)।"
+            };
+            let lbl_tsf = CreateWindowExW(
+                0,
+                to_wide("STATIC").as_ptr(),
+                to_wide(tsf_txt).as_ptr(),
+                WS_CHILD,
+                28,
+                252,
+                620,
+                24,
+                hwnd,
+                ID_LBL_TSF_STATUS,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(lbl_tsf, WM_SETFONT, f_norm, 1);
+
+            let btn_tsf = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("বাতিল (Cancel)").as_ptr(),
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                520,
-                485,
-                80,
-                38,
+                to_wide("⚙ TSF COM সার্ভিস রেজিস্টার / মেরামত করুন (regsvr32)").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                28,
+                286,
+                380,
+                34,
                 hwnd,
-                ID_BTN_CANCEL,
+                ID_BTN_REG_TSF,
                 hinst,
                 std::ptr::null_mut(),
             );
-            SendMessageW(btn_cancel, WM_SETFONT, font_normal, 1);
+            SendMessageW(btn_tsf, WM_SETFONT, f_bold, 1);
 
+            // ==============================================================
+            // FOOTER BUTTONS
+            // ==============================================================
             let btn_reset = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("ডিফল্ট সেটিংস (Reset)").as_ptr(),
+                to_wide("ডিফল্ট রিসেট (Reset)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                30,
-                485,
-                150,
+                24,
+                506,
+                160,
                 38,
                 hwnd,
                 ID_BTN_RESET_DEFAULTS,
                 hinst,
                 std::ptr::null_mut(),
             );
-            SendMessageW(btn_reset, WM_SETFONT, font_normal, 1);
+            SendMessageW(btn_reset, WM_SETFONT, f_norm, 1);
 
+            let btn_save = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide("✔ সংরক্ষণ ও প্রয়োগ করুন (Save)").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                350,
+                506,
+                215,
+                38,
+                hwnd,
+                ID_BTN_SAVE,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_save, WM_SETFONT, f_bold, 1);
+
+            let btn_cancel = CreateWindowExW(
+                0,
+                to_wide("BUTTON").as_ptr(),
+                to_wide("বাতিল").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                574,
+                506,
+                84,
+                38,
+                hwnd,
+                ID_BTN_CANCEL,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_cancel, WM_SETFONT, f_norm, 1);
+
+            switch_settings_tab(hwnd, 0);
             0
         }
 
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
 
-            let color_green = rgb(6, 106, 74);
-            let color_red = rgb(224, 47, 45);
-            let color_parchment = rgb(251, 243, 220);
-            let color_card_border = rgb(6, 106, 74);
-
-            // Double Buffering
-            let mut client_rc: RECT = std::mem::zeroed();
-            GetClientRect(hwnd, &mut client_rc);
-            let w = client_rc.right - client_rc.left;
-            let h = client_rc.bottom - client_rc.top;
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
 
             let mem_dc = CreateCompatibleDC(hdc);
             let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
-            let _old_bmp = SelectObject(mem_dc, mem_bmp);
+            let old_bmp = SelectObject(mem_dc, mem_bmp);
 
-            // Background Fill
-            let bg_brush = CreateSolidBrush(color_parchment);
-            FillRect(mem_dc, &client_rc, bg_brush);
+            let bg_brush = CreateSolidBrush(th.bg);
+            FillRect(mem_dc, &rc, bg_brush);
             DeleteObject(bg_brush);
 
-            // 1. Desi Header Banner (Forest Green #066a4a with Crimson Red Circle)
-            let header_brush = CreateSolidBrush(color_green);
-            let header_rc = RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: 68,
-            };
-            FillRect(mem_dc, &header_rc, header_brush);
-            DeleteObject(header_brush);
+            // Header bar
+            let hdr_brush = CreateSolidBrush(th.header_bg);
+            let h_rc = RECT { left: 0, top: 0, right: w, bottom: 54 };
+            FillRect(mem_dc, &h_rc, hdr_brush);
+            DeleteObject(hdr_brush);
 
-            // Draw Red Circle emblem behind logo on header
-            let red_brush = CreateSolidBrush(color_red);
-            let red_pen = CreatePen(PS_SOLID, 1, color_red);
-            let old_brush = SelectObject(mem_dc, red_brush);
-            let old_pen = SelectObject(mem_dc, red_pen);
-            Ellipse(mem_dc, 16, 10, 66, 60);
-            SelectObject(mem_dc, old_brush);
-            SelectObject(mem_dc, old_pen);
-            DeleteObject(red_brush);
-            DeleteObject(red_pen);
-
-            // Draw Bornomala Logo in header
-            assets::draw_icon(mem_dc, IconId::Logo, 22, 16);
-
-            // Header Titles
             SetBkMode(mem_dc, TRANSPARENT);
-            SetTextColor(mem_dc, rgb(254, 247, 222)); // Cream font
-
-            let title_font = CreateFontW(
-                -17,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            let old_f = SelectObject(mem_dc, title_font);
-            let mut t_rect = RECT {
-                left: 78,
-                top: 13,
-                right: 600,
-                bottom: 40,
-            };
+            let f_hdr = WinTheme::create_nirmala_font(-17, FW_BOLD);
+            let old_f = SelectObject(mem_dc, f_hdr);
+            SetTextColor(mem_dc, th.header_text);
+            let mut t_rc = RECT { left: 20, top: 10, right: w - 20, bottom: 44 };
             DrawTextW(
                 mem_dc,
-                to_wide("বর্ণমালা সেটিংস ও কনফিগারেশন").as_ptr(),
+                to_wide("⚙ বর্ণমালা কনফিগারেশন ও সেটিংস").as_ptr(),
                 -1,
-                &mut t_rect,
-                DT_LEFT | DT_SINGLELINE,
+                &mut t_rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
             );
 
-            let sub_font = CreateFontW(
-                -12,
-                0,
-                0,
-                0,
-                FW_NORMAL,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            SelectObject(mem_dc, sub_font);
-            let mut st_rect = RECT {
-                left: 78,
-                top: 38,
-                right: 600,
-                bottom: 60,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("কাস্টম শর্টকাট, কমান্ড ও টাইপিং রুলস কনফিগার করুন").as_ptr(),
-                -1,
-                &mut st_rect,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            // 2. Desi Section Container Boxes
-            let border_pen = CreatePen(PS_SOLID, 1, color_card_border);
+            // Content card border
+            let border_pen = CreatePen(PS_SOLID, 1, th.border);
             let old_p = SelectObject(mem_dc, border_pen);
-            let null_brush = GetStockObject(5 /* NULL_BRUSH */);
-            let old_b = SelectObject(mem_dc, null_brush);
-
-            // Box 1: General (top: 80, bottom: 204)
-            RoundRect(mem_dc, 18, 80, w - 18, 204, 8, 8);
-            // Box 2: Shortcuts (top: 212, bottom: 295)
-            RoundRect(mem_dc, 18, 212, w - 18, 295, 8, 8);
-            // Box 3: Rules (top: 304, bottom: 428)
-            RoundRect(mem_dc, 18, 304, w - 18, 428, 8, 8);
-
+            let null_b = GetStockObject(5);
+            let old_b = SelectObject(mem_dc, null_b);
+            RoundRect(mem_dc, 16, 102, w - 16, 494, 8, 8);
             SelectObject(mem_dc, old_b);
             SelectObject(mem_dc, old_p);
             DeleteObject(border_pen);
 
-            // Section Titles
-            SetTextColor(mem_dc, color_green);
-            let sec_font = CreateFontW(
-                -13,
-                0,
-                0,
-                0,
-                FW_BOLD,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            SelectObject(mem_dc, sec_font);
+            // Font Specimen Preview Canvas on Tab 2 (Fonts & Theme)
+            if CURRENT_TAB.load(Ordering::SeqCst) == 2 {
+                let spec_rc = RECT {
+                    left: 28,
+                    top: 352,
+                    right: w - 28,
+                    bottom: 438,
+                };
+                let surf_b = CreateSolidBrush(th.surface);
+                FillRect(mem_dc, &spec_rc, surf_b);
+                DeleteObject(surf_b);
+                let sp_pen = CreatePen(PS_SOLID, 1, th.border);
+                let sp_old = SelectObject(mem_dc, sp_pen);
+                FrameRect(mem_dc, &spec_rc, CreateSolidBrush(th.border));
+                SelectObject(mem_dc, sp_old);
+                DeleteObject(sp_pen);
 
-            // Mode Label
-            let mut l_mode = RECT {
-                left: 30,
-                top: 177,
-                right: 155,
-                bottom: 198,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("ডিফল্ট টাইপিং মোড:").as_ptr(),
-                -1,
-                &mut l_mode,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            // Shortcut labels
-            let mut l_pho = RECT {
-                left: 30,
-                top: 234,
-                right: 125,
-                bottom: 254,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("ফোনেটিক টগল:").as_ptr(),
-                -1,
-                &mut l_pho,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            let mut l_uni = RECT {
-                left: 220,
-                top: 234,
-                right: 305,
-                bottom: 254,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("ইউনিকোড:").as_ptr(),
-                -1,
-                &mut l_uni,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            let mut l_ansi = RECT {
-                left: 415,
-                top: 234,
-                right: 495,
-                bottom: 254,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("বিজয় এএনএসআই:").as_ptr(),
-                -1,
-                &mut l_ansi,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            let mut l_en = RECT {
-                left: 30,
-                top: 266,
-                right: 125,
-                bottom: 286,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("ইংরেজি মোড:").as_ptr(),
-                -1,
-                &mut l_en,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            let mut l_conv = RECT {
-                left: 240,
-                top: 266,
-                right: 335,
-                bottom: 286,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("রূপান্তরকারী:").as_ptr(),
-                -1,
-                &mut l_conv,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            // Rules subtitle
-            let lbl_font = CreateFontW(
-                -12,
-                0,
-                0,
-                0,
-                FW_NORMAL,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                0,
-                0,
-                CLEARTYPE_QUALITY,
-                0,
-                to_wide("Nirmala UI").as_ptr(),
-            );
-            SelectObject(mem_dc, lbl_font);
-            SetTextColor(mem_dc, rgb(50, 60, 55));
-            let mut l_rnote = RECT {
-                left: 30,
-                top: 348,
-                right: 580,
-                bottom: 368,
-            };
-            DrawTextW(
-                mem_dc,
-                to_wide("কাস্টম শর্টকাট / টেক্সট এক্সপেনশন রুলস (প্রতি লাইনে 'সংক্ষেপ = মূল শব্দ'):").as_ptr(),
-                -1,
-                &mut l_rnote,
-                DT_LEFT | DT_SINGLELINE,
-            );
-
-            // Blit to screen
-            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, 0x00CC0020);
+                let f_idx = SELECTED_FONT_IDX.load(Ordering::SeqCst).min(PRELOADED_FONTS.len() - 1);
+                let pf = &PRELOADED_FONTS[f_idx];
+                let preview_font = CreateFontW(
+                    -22,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
+                    to_wide(pf.font_name).as_ptr(),
+                );
+                SelectObject(mem_dc, preview_font);
+                SetTextColor(mem_dc, th.text);
+                let sample = if pf.is_ansi && !pf.is_unicode {
+                    // Authentic Bijoy/SutonnyMJ sample glyph sequence + English fallback caption
+                    "Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm — 0123456789"
+                } else {
+                    "আমার সোনার বাংলা, আমি তোমায় ভালোবাসি — ০১২৩৪৫৬৭৮৯"
+                };
+                let mut draw_rc = RECT {
+                    left: spec_rc.left + 12,
+                    top: spec_rc.top + 8,
+                    right: spec_rc.right - 12,
+                    bottom: spec_rc.bottom - 8,
+                };
+                DrawTextW(
+                    mem_dc,
+                    to_wide(sample).as_ptr(),
+                    -1,
+                    &mut draw_rc,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                DeleteObject(preview_font);
+            }
 
             SelectObject(mem_dc, old_f);
-            DeleteObject(title_font);
-            DeleteObject(sub_font);
-            DeleteObject(sec_font);
-            DeleteObject(lbl_font);
+            DeleteObject(f_hdr);
+
+            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
             DeleteObject(mem_bmp);
             DeleteDC(mem_dc);
-
             EndPaint(hwnd, &ps);
             0
         }
 
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            let th = WinTheme::current();
             let hdc_ctrl = wparam as HDC;
             SetBkMode(hdc_ctrl, TRANSPARENT);
-            SetTextColor(hdc_ctrl, rgb(6, 106, 74));
-            // Return parchment brush
-            let parchment_brush = CreateSolidBrush(rgb(251, 243, 220));
-            parchment_brush as LRESULT
+            SetTextColor(hdc_ctrl, th.text);
+            CreateSolidBrush(th.bg) as LRESULT
+        }
+
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            let th = WinTheme::current();
+            let hdc_ctrl = wparam as HDC;
+            SetBkColor(hdc_ctrl, th.surface);
+            SetTextColor(hdc_ctrl, th.text);
+            CreateSolidBrush(th.surface) as LRESULT
         }
 
         WM_COMMAND => {
             let id = wparam & 0xFFFF;
+            let code = (wparam >> 16) & 0xFFFF;
             match id {
+                ID_TAB_GENERAL => switch_settings_tab(hwnd, 0),
+                ID_TAB_SHORTCUTS => switch_settings_tab(hwnd, 1),
+                ID_TAB_FONTS_THEME => switch_settings_tab(hwnd, 2),
+                ID_TAB_UPDATES_TSF => switch_settings_tab(hwnd, 3),
+
+                ID_LB_FONTS if code == LBN_SELCHANGE => {
+                    let sel = SendMessageW(GetDlgItem(hwnd, ID_LB_FONTS as i32), LB_GETCURSEL, 0, 0);
+                    if sel >= 0 {
+                        SELECTED_FONT_IDX.store(sel as usize, Ordering::SeqCst);
+                        update_selected_font_info(hwnd);
+                    }
+                }
+
+                ID_BTN_REPAIR_FONTS => repair_or_install_missing_fonts(hwnd),
+
+                ID_BTN_IMPORT_LAYOUT => {
+                    if let Some(p) = prompt_import_layout_json(hwnd) {
+                        match LayoutRegistry::import_custom_layout(&p) {
+                            Ok(def) => {
+                                refresh_layout_combo(hwnd, &def.metadata.id);
+                                let msg = format!("কাস্টম লেআউট যুক্ত হয়েছে: {}", def.metadata.name);
+                                MessageBoxW(hwnd, to_wide(&msg).as_ptr(), to_wide("লেআউট যুক্ত").as_ptr(), 0x00000040);
+                            }
+                            Err(e) => {
+                                MessageBoxW(hwnd, to_wide(&e).as_ptr(), to_wide("লেআউট ত্রুটি").as_ptr(), 0x00000010);
+                            }
+                        }
+                    }
+                }
+
+                ID_BTN_CHECK_UPDATE_NOW => {
+                    super::updater::trigger_manual_update_check(env!("CARGO_PKG_VERSION"));
+                }
+
+                ID_BTN_OPEN_CHANGELOG => {
+                    super::changelog::ChangelogWindow::open(false);
+                }
+
+                ID_BTN_REG_TSF => {
+                    let exe_dir = std::env::current_exe()
+                        .ok()
+                        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Bornomala"));
+                    let dll_path = exe_dir.join("bornomala_tsf.dll");
+                    let args = format!("/s \"{}\"", dll_path.display());
+                    let _ = ShellExecuteW(
+                        hwnd,
+                        to_wide("runas").as_ptr(),
+                        to_wide("regsvr32.exe").as_ptr(),
+                        to_wide(&args).as_ptr(),
+                        std::ptr::null(),
+                        SW_SHOWNORMAL,
+                    );
+                    let status_msg = if check_tsf_registered() {
+                        "অবস্থা: ✓ bornomala_tsf.dll উইন্ডোজ TSF-এ নিবন্ধিত রয়েছে।"
+                    } else {
+                        "অবস্থা: অনুগ্রহ করে UAC প্রম্পট অনুমোদন করে সম্পন্ন করুন।"
+                    };
+                    SetWindowTextW(
+                        GetDlgItem(hwnd, ID_LBL_TSF_STATUS as i32),
+                        to_wide(status_msg).as_ptr(),
+                    );
+                }
+
                 ID_BTN_SAVE => {
                     let mut config = AppConfig::load();
+                    config.toolbar_minimized = get_check(hwnd, ID_CHK_START_TRAY);
+                    config.launch_on_startup = get_check(hwnd, ID_CHK_AUTO_START);
+                    config.show_splash_screen = get_check(hwnd, ID_CHK_SHOW_SPLASH);
+                    config.per_app_mode_switching = get_check(hwnd, ID_CHK_PER_APP);
+                    config.bangla_digits = get_check(hwnd, ID_CHK_BANGLA_DIGITS);
+                    config.atomic_backspace = get_check(hwnd, ID_CHK_ATOMIC_BS);
 
-                    // 1. General & Startup
-                    config.toolbar_minimized = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_START_TRAY as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
-                    config.launch_on_startup = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_AUTO_START as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
-                    config.show_splash_screen = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_SHOW_SPLASH as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
-
-                    if SendMessageW(
-                        GetDlgItem(hwnd, ID_RADIO_MODE_UNI as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED
-                    {
-                        config.default_mode = "unicode".to_string();
-                    } else if SendMessageW(
-                        GetDlgItem(hwnd, ID_RADIO_MODE_ANSI as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED
-                    {
-                        config.default_mode = "ansi".to_string();
-                    } else if SendMessageW(
-                        GetDlgItem(hwnd, ID_RADIO_MODE_PHO as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED
-                    {
-                        config.default_mode = "phonetic".to_string();
+                    config.default_mode = if get_check(hwnd, ID_RADIO_MODE_UNI) {
+                        "unicode".into()
+                    } else if get_check(hwnd, ID_RADIO_MODE_ANSI) {
+                        "ansi".into()
+                    } else if get_check(hwnd, ID_RADIO_MODE_PHO) {
+                        "phonetic".into()
                     } else {
-                        config.default_mode = "english".to_string();
-                    }
-
-                    // 2. Shortcuts
-                    let read_edit = |edit_id: usize| -> String {
-                        let h = GetDlgItem(hwnd, edit_id as i32);
-                        let len = SendMessageW(h, WM_GETTEXTLENGTH, 0, 0) as usize;
-                        let mut buf = vec![0u16; len + 1];
-                        SendMessageW(
-                            h,
-                            WM_GETTEXT,
-                            (len + 1) as WPARAM,
-                            buf.as_mut_ptr() as LPARAM,
-                        );
-                        String::from_utf16_lossy(&buf[..len]).trim().to_string()
+                        "english".into()
                     };
 
-                    config.hotkey_phonetic = read_edit(ID_EDIT_HK_PHONETIC);
-                    config.hotkey_unicode = read_edit(ID_EDIT_HK_UNICODE);
-                    config.hotkey_ansi = read_edit(ID_EDIT_HK_ANSI);
-                    config.hotkey_english = read_edit(ID_EDIT_HK_ENGLISH);
-                    config.hotkey_converter = read_edit(ID_EDIT_HK_CONVERTER);
+                    let cb = GetDlgItem(hwnd, ID_CB_LAYOUT as i32);
+                    let l_idx = SendMessageW(cb, CB_GETCURSEL, 0, 0);
+                    if l_idx >= 0 {
+                        if let Ok(guard) = LAYOUT_IDS_CACHE.lock() {
+                            if let Some(lid) = guard.get(l_idx as usize) {
+                                config.active_unicode_layout = lid.clone();
+                            }
+                        }
+                    }
 
-                    // 3. Rules
-                    config.auto_dari =
-                        SendMessageW(GetDlgItem(hwnd, ID_CHK_AUTO_DARI as i32), BM_GETCHECK, 0, 0)
-                            == BST_CHECKED;
-                    config.smart_juktoborno = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_SMART_JUKTO as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
-                    config.enable_suggestions = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_SUGGESTIONS as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
+                    // Per-App overrides
+                    let mut overrides = HashMap::new();
+                    for line in get_edit_str(hwnd, ID_EDIT_PER_APP_RULES).lines() {
+                        if let Some((app, mode)) = line.split_once('=') {
+                            let a = app.trim().to_ascii_lowercase();
+                            if !a.is_empty() && AppProfileManager::parse_scheme(mode).is_some() {
+                                overrides.insert(a, mode.trim().to_ascii_lowercase());
+                            }
+                        }
+                    }
+                    config.app_profile_overrides = overrides;
 
-                    // Parse multiline custom rules
-                    let raw_rules = read_edit(ID_EDIT_CUSTOM_RULES);
+                    // Hotkeys & rules
+                    config.hotkey_phonetic = get_edit_str(hwnd, ID_EDIT_HK_PHONETIC);
+                    config.hotkey_unicode = get_edit_str(hwnd, ID_EDIT_HK_UNICODE);
+                    config.hotkey_ansi = get_edit_str(hwnd, ID_EDIT_HK_ANSI);
+                    config.hotkey_english = get_edit_str(hwnd, ID_EDIT_HK_ENGLISH);
+                    config.hotkey_converter = get_edit_str(hwnd, ID_EDIT_HK_CONVERTER);
+                    config.hotkey_inline_convert = get_edit_str(hwnd, ID_EDIT_HK_INLINE_CONV);
+                    config.hotkey_kothay_inline = get_edit_str(hwnd, ID_EDIT_HK_KOTHAY);
+                    config.hotkey_snippet_picker = get_edit_str(hwnd, ID_EDIT_HK_SNIPPET);
+                    let ktrig = get_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG);
+                    if !ktrig.is_empty() {
+                        config.kothay_inline_trigger = ktrig;
+                    }
+
+                    config.auto_dari = get_check(hwnd, ID_CHK_AUTO_DARI);
+                    config.smart_juktoborno = get_check(hwnd, ID_CHK_SMART_JUKTO);
+                    config.enable_suggestions = get_check(hwnd, ID_CHK_SUGGESTIONS);
+                    config.enable_aliases = get_check(hwnd, ID_CHK_ALIASES);
+
                     let mut parsed_rules = Vec::new();
-                    for line in raw_rules.lines() {
-                        if let Some((trigger, repl)) = line.split_once('=') {
-                            let t = trigger.trim();
-                            let r = repl.trim();
+                    for line in get_edit_str(hwnd, ID_EDIT_CUSTOM_RULES).lines() {
+                        if let Some((t, r)) = line.split_once('=') {
+                            let (t, r) = (t.trim(), r.trim());
                             if !t.is_empty() && !r.is_empty() {
                                 parsed_rules.push(CustomRule {
                                     trigger: t.to_string(),
@@ -879,81 +1192,87 @@ unsafe extern "system" fn settings_wnd_proc(
                     }
                     config.custom_rules = parsed_rules;
 
-                    // 4. Updates
-                    config.auto_check_updates = SendMessageW(
-                        GetDlgItem(hwnd, ID_CHK_AUTO_UPDATE as i32),
-                        BM_GETCHECK,
-                        0,
-                        0,
-                    ) == BST_CHECKED;
+                    let mut parsed_snips = HashMap::new();
+                    for line in get_edit_str(hwnd, ID_EDIT_CUSTOM_SNIPPETS).lines() {
+                        if let Some((t, r)) = line.split_once('=') {
+                            let (t, r) = (t.trim(), r.trim());
+                            if !t.is_empty() && !r.is_empty() {
+                                parsed_snips.insert(t.to_string(), r.to_string());
+                            }
+                        }
+                    }
+                    config.custom_snippets = parsed_snips;
 
-                    // Save and apply
+                    config.theme_mode = if get_check(hwnd, ID_RADIO_THEME_DARK) {
+                        "dark".into()
+                    } else if get_check(hwnd, ID_RADIO_THEME_HC) {
+                        "high_contrast".into()
+                    } else {
+                        "light".into()
+                    };
+
+                    config.auto_check_updates = get_check(hwnd, ID_CHK_AUTO_UPDATE);
+
                     let _ = config.save();
                     config.apply_autostart_registry();
-
-                    // Instantly apply updated hotkeys and rules into keyboard hook & engine
+                    WinTheme::init_from_config(&config);
+                    super::broadcast_theme_reload();
                     super::hook::KeyboardHook::reload_config(super::get_main_hwnd());
+                    super::toolbar::FloatingToolbar::refresh_display();
 
-                    // If user checked "start in tray", minimize toolbar now; otherwise show it
                     if config.toolbar_minimized {
                         super::minimize_toolbar_to_tray();
                     } else {
                         super::toolbar::FloatingToolbar::show();
                     }
 
-                    let msg = to_wide("বর্ণমালা সেটিংস সফলভাবে সংরক্ষিত হয়েছে।");
-                    let title = to_wide("সেটিংস সংরক্ষিত");
-                    MessageBoxW(hwnd, msg.as_ptr(), title.as_ptr(), 0x00000040);
-
-                    ShowWindow(hwnd, SW_HIDE);
+                    MessageBoxW(
+                        hwnd,
+                        to_wide("বর্ণমালা সেটিংস সফলভাবে সংরক্ষিত ও প্রয়োগ করা হয়েছে।").as_ptr(),
+                        to_wide("সেটিংস সংরক্ষিত").as_ptr(),
+                        0x00000040,
+                    );
                     DestroyWindow(hwnd);
                     SETTINGS_HWND = 0;
                 }
 
                 ID_BTN_CANCEL => {
-                    ShowWindow(hwnd, SW_HIDE);
                     DestroyWindow(hwnd);
                     SETTINGS_HWND = 0;
                 }
 
                 ID_BTN_RESET_DEFAULTS => {
-                    let default_cfg = AppConfig::default();
-                    let set_chk = |chk_id: usize, val: bool| {
-                        let h = GetDlgItem(hwnd, chk_id as i32);
-                        SendMessageW(
-                            h,
-                            BM_SETCHECK,
-                            if val {
-                                BST_CHECKED as WPARAM
-                            } else {
-                                BST_UNCHECKED as WPARAM
-                            },
-                            0,
-                        );
-                    };
+                    let d = AppConfig::default();
+                    set_check(hwnd, ID_CHK_START_TRAY, d.toolbar_minimized);
+                    set_check(hwnd, ID_CHK_AUTO_START, d.launch_on_startup);
+                    set_check(hwnd, ID_CHK_SHOW_SPLASH, d.show_splash_screen);
+                    set_check(hwnd, ID_CHK_PER_APP, d.per_app_mode_switching); // false / OFF
+                    set_check(hwnd, ID_CHK_BANGLA_DIGITS, d.bangla_digits);
+                    set_check(hwnd, ID_CHK_ATOMIC_BS, d.atomic_backspace);
+                    set_check(hwnd, ID_RADIO_MODE_EN, true);
+                    set_check(hwnd, ID_RADIO_MODE_UNI, false);
+                    set_check(hwnd, ID_RADIO_MODE_ANSI, false);
+                    set_check(hwnd, ID_RADIO_MODE_PHO, false);
+                    refresh_layout_combo(hwnd, &d.active_unicode_layout);
 
-                    set_chk(ID_CHK_START_TRAY, default_cfg.toolbar_minimized);
-                    set_chk(ID_CHK_AUTO_START, default_cfg.launch_on_startup);
-                    set_chk(ID_CHK_SHOW_SPLASH, default_cfg.show_splash_screen);
-                    set_chk(ID_CHK_AUTO_DARI, default_cfg.auto_dari);
-                    set_chk(ID_CHK_SMART_JUKTO, default_cfg.smart_juktoborno);
-                    set_chk(ID_CHK_SUGGESTIONS, default_cfg.enable_suggestions);
-                    set_chk(ID_CHK_AUTO_UPDATE, default_cfg.auto_check_updates);
+                    set_check(hwnd, ID_CHK_AUTO_DARI, d.auto_dari);
+                    set_check(hwnd, ID_CHK_SMART_JUKTO, d.smart_juktoborno);
+                    set_check(hwnd, ID_CHK_SUGGESTIONS, d.enable_suggestions);
+                    set_check(hwnd, ID_CHK_ALIASES, d.enable_aliases);
+                    set_edit_str(hwnd, ID_EDIT_HK_PHONETIC, &d.hotkey_phonetic);
+                    set_edit_str(hwnd, ID_EDIT_HK_UNICODE, &d.hotkey_unicode);
+                    set_edit_str(hwnd, ID_EDIT_HK_ANSI, &d.hotkey_ansi);
+                    set_edit_str(hwnd, ID_EDIT_HK_ENGLISH, &d.hotkey_english);
+                    set_edit_str(hwnd, ID_EDIT_HK_CONVERTER, &d.hotkey_converter);
+                    set_edit_str(hwnd, ID_EDIT_HK_INLINE_CONV, &d.hotkey_inline_convert);
+                    set_edit_str(hwnd, ID_EDIT_HK_KOTHAY, &d.hotkey_kothay_inline);
+                    set_edit_str(hwnd, ID_EDIT_HK_SNIPPET, &d.hotkey_snippet_picker);
+                    set_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG, &d.kothay_inline_trigger);
 
-                    let set_edit = |edit_id: usize, text: &str| {
-                        let h = GetDlgItem(hwnd, edit_id as i32);
-                        SendMessageW(h, WM_SETTEXT, 0, to_wide(text).as_ptr() as LPARAM);
-                    };
-
-                    set_edit(ID_EDIT_HK_PHONETIC, &default_cfg.hotkey_phonetic);
-                    set_edit(ID_EDIT_HK_UNICODE, &default_cfg.hotkey_unicode);
-                    set_edit(ID_EDIT_HK_ANSI, &default_cfg.hotkey_ansi);
-                    set_edit(ID_EDIT_HK_ENGLISH, &default_cfg.hotkey_english);
-                    set_edit(ID_EDIT_HK_CONVERTER, &default_cfg.hotkey_converter);
-                }
-
-                ID_BTN_CHECK_UPDATE_NOW => {
-                    super::updater::trigger_manual_update_check(env!("CARGO_PKG_VERSION"));
+                    set_check(hwnd, ID_RADIO_THEME_LIGHT, true);
+                    set_check(hwnd, ID_RADIO_THEME_DARK, false);
+                    set_check(hwnd, ID_RADIO_THEME_HC, false);
+                    set_check(hwnd, ID_CHK_AUTO_UPDATE, d.auto_check_updates);
                 }
 
                 _ => {}
@@ -962,8 +1281,12 @@ unsafe extern "system" fn settings_wnd_proc(
         }
 
         WM_CLOSE => {
-            ShowWindow(hwnd, SW_HIDE);
             DestroyWindow(hwnd);
+            SETTINGS_HWND = 0;
+            0
+        }
+
+        WM_DESTROY => {
             SETTINGS_HWND = 0;
             0
         }

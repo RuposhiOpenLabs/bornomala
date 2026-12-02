@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -18,6 +20,10 @@ pub struct LayoutMetadata {
     pub name: String,
     pub name_bn: String,
     pub output_mode: String,
+    /// When true (e.g. National/Jatiya, Probhat), pre-base kars (ি, ে, ৈ) are inserted in
+    /// logical Unicode order (Consonant -> Kar) instead of visual Bijoy reordering.
+    #[serde(default)]
+    pub logical_vowel_order: bool,
     #[serde(default)]
     pub provenance: String,
 }
@@ -113,6 +119,10 @@ impl LayoutDefinition {
 pub static EMBEDDED_CLASSIC_UNICODE: &str =
     include_str!("../../../data/layouts/classic_unicode.json");
 pub static EMBEDDED_CLASSIC_ANSI: &str = include_str!("../../../data/layouts/classic_ansi.json");
+pub static EMBEDDED_UNIJOY: &str = include_str!("../../../data/layouts/unijoy.json");
+pub static EMBEDDED_NATIONAL_JATIYA: &str =
+    include_str!("../../../data/layouts/national_jatiya.json");
+pub static EMBEDDED_PROBHAT: &str = include_str!("../../../data/layouts/probhat.json");
 
 /// Load the default Classic Unicode layout.
 pub fn load_default_unicode_layout() -> LayoutDefinition {
@@ -124,4 +134,88 @@ pub fn load_default_unicode_layout() -> LayoutDefinition {
 pub fn load_default_ansi_layout() -> LayoutDefinition {
     LayoutDefinition::from_json_str(EMBEDDED_CLASSIC_ANSI)
         .expect("Embedded classic_ansi.json must be valid")
+}
+
+/// Registry managing built-in Unicode layouts plus user-imported `.json` layouts.
+pub struct LayoutRegistry;
+
+impl LayoutRegistry {
+    /// Returns `%APPDATA%\Bornomala\layouts` (or local `layouts` fallback).
+    pub fn user_layouts_dir() -> PathBuf {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            PathBuf::from(appdata).join("Bornomala").join("layouts")
+        } else {
+            PathBuf::from("layouts")
+        }
+    }
+
+    /// Returns all built-in Unicode layouts plus validated custom layouts in user storage.
+    pub fn available_unicode_layouts() -> Vec<LayoutDefinition> {
+        let mut layouts = Self::builtin_unicode_layouts();
+        let dir = Self::user_layouts_dir();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                    if let Ok(raw) = fs::read_to_string(&p) {
+                        if let Ok(def) = LayoutDefinition::from_json_str(&raw) {
+                            if def.metadata.output_mode.eq_ignore_ascii_case("unicode")
+                                && !layouts.iter().any(|l| l.metadata.id == def.metadata.id)
+                            {
+                                layouts.push(def);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        layouts
+    }
+
+    /// Built-in embedded Unicode layouts.
+    pub fn builtin_unicode_layouts() -> Vec<LayoutDefinition> {
+        let mut list = Vec::with_capacity(4);
+        for raw in [
+            EMBEDDED_CLASSIC_UNICODE,
+            EMBEDDED_UNIJOY,
+            EMBEDDED_NATIONAL_JATIYA,
+            EMBEDDED_PROBHAT,
+        ] {
+            if let Ok(def) = LayoutDefinition::from_json_str(raw) {
+                list.push(def);
+            }
+        }
+        list
+    }
+
+    /// Resolves a Unicode layout by ID, falling back to `classic_unicode`.
+    pub fn load_unicode_layout_by_id(id: &str) -> LayoutDefinition {
+        let clean = id.trim();
+        for def in Self::available_unicode_layouts() {
+            if def.metadata.id.eq_ignore_ascii_case(clean) {
+                return def;
+            }
+        }
+        load_default_unicode_layout()
+    }
+
+    /// Validates a `.json` layout file and imports it into the user layouts directory.
+    pub fn import_custom_layout(source_path: &Path) -> Result<LayoutDefinition, String> {
+        let raw = fs::read_to_string(source_path)
+            .map_err(|e| format!("ফাইল পড়া যায়নি: {}", e))?;
+        let def = LayoutDefinition::from_json_str(&raw)
+            .map_err(|e| format!("অবৈধ লেআউট JSON: {}", e))?;
+        let dir = Self::user_layouts_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("ফোল্ডার তৈরি করা যায়নি: {}", e))?;
+        let safe_id: String = def
+            .metadata
+            .id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let dest = dir.join(format!("{}.json", safe_id));
+        fs::write(&dest, raw).map_err(|e| format!("সংরক্ষণ করা যায়নি: {}", e))?;
+        Ok(def)
+    }
 }

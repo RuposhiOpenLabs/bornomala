@@ -1471,9 +1471,9 @@ unsafe extern "system" fn wizard_wnd_proc(
                     std::thread::sleep(std::time::Duration::from_millis(600));
 
                     // 2. Execute verified setup with /S (Silent update - no manual setup required)
-                    let _status = std::process::Command::new(&payload).arg("/S").status();
+                    let status = std::process::Command::new(&payload).arg("/S").status();
 
-                    // 3. Restart the newly updated Bornomala app
+                    // 3. Restart the newly updated Bornomala app with one-time Changelog trigger
                     let install_dir = r"C:\Program Files\Bornomala\bornomala.exe";
                     let target_exe = if Path::new(install_dir).exists() {
                         install_dir.to_string()
@@ -1483,7 +1483,11 @@ unsafe extern "system" fn wizard_wnd_proc(
                         install_dir.to_string()
                     };
 
-                    let _ = std::process::Command::new(&target_exe).spawn();
+                    let mut cmd = std::process::Command::new(&target_exe);
+                    if status.map(|s| s.success()).unwrap_or(true) {
+                        cmd.arg("--post-update");
+                    }
+                    let _ = cmd.spawn();
 
                     // 4. Exit wizard
                     std::process::exit(0);

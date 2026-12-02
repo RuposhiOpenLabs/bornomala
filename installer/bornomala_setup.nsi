@@ -9,7 +9,7 @@
 Unicode true
 
 !define PRODUCT_NAME "Bornomala (বর্ণমালা)"
-!define PRODUCT_VERSION "1.0.1"
+!define PRODUCT_VERSION "1.1.0"
 !define PRODUCT_PUBLISHER "Ruposhi Open Labs"
 !define PRODUCT_DEVELOPER "Ryan Shelby"
 !define PRODUCT_WEB_SITE "https://github.com/RuposhiOpenLabs/bornomala"
@@ -67,8 +67,18 @@ Var FontConflictPolicy ; 0 = Ask, 1 = Install All (Replace All), 2 = Skip All
 ; Directory Selection Page
 !insertmacro MUI_DIRECTORYPAGE_INTERFACE
 Function DirectoryPre
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
   ${If} $INSTDIR == ""
     ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+    ${If} $0 == ""
+      SetRegView 32
+      ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+      ${If} ${RunningX64}
+        SetRegView 64
+      ${EndIf}
+    ${EndIf}
     ${If} $0 != ""
       StrCpy $INSTDIR $0
     ${Else}
@@ -104,8 +114,8 @@ FunctionEnd
 !insertmacro MUI_PAGE_INSTFILES
 
 ; Finish Page
-!define MUI_FINISHPAGE_TITLE "অভিনন্দন! বর্ণমালা ইনস্টলেশন সম্পন্ন হয়েছে"
-!define MUI_FINISHPAGE_TEXT "বর্ণমালা আপনার কম্পিউটারে সফলভাবে ইনস্টল ও কনফিগার হয়েছে।$\r$\n$\r$\nশর্টকাটসমূহ:$\r$\n• F12 / Ctrl + Space: ফোনেটিক বাংলা চালু/বন্ধ$\r$\n• Ctrl + Alt + V: ক্লাসিক ইউনিকোড$\r$\n• Ctrl + Alt + B: ক্লাসিক এএনএসআই (SutonnyMJ)$\r$\n• Ctrl + Alt + E: ইংরেজি (Pass-through)"
+!define MUI_FINISHPAGE_TITLE "অভিনন্দন! বর্ণমালা v${PRODUCT_VERSION} ইনস্টলেশন সম্পন্ন হয়েছে"
+!define MUI_FINISHPAGE_TEXT "বর্ণমালা আপনার কম্পিউটারে সফলভাবে ইনস্টল ও কনফিগার হয়েছে।$\r$\n$\r$\nশর্টকাটসমূহ:$\r$\n• F12 / Ctrl + Space: ফোনেটিক বাংলা চালু/বন্ধ$\r$\n• Ctrl + Alt + V / Ctrl + Alt + B / Ctrl + Alt + E: ইউনিকোড / এএনএসআই / ইংরেজি$\r$\n• Ctrl + Alt + R: নির্বাচিত লেখা রূপান্তর (Unicode ↔ Bijoy)$\r$\n• Ctrl + Alt + W বা ১২৫০=== + Enter: সংখ্যা কথায় রূপান্তর$\r$\n• Ctrl + ;: স্নিপেট পিকার ও বাংলা তারিখ"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\bornomala.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "এখনই বর্ণমালা চালু করুন (Launch Bornomala)"
 !define MUI_FINISHPAGE_LINK "বর্ণমালা গিটহাব সংগ্রহশালা (GitHub Repository)"
@@ -215,6 +225,17 @@ check_sett:
 
 check_abt:
   FindWindow $0 "BornomalaAboutClass" ""
+  StrCmp $0 0 check_extra
+    SendMessage $0 16 0 0
+
+check_extra:
+  FindWindow $0 "BornomalaLayoutViewerClass" ""
+  StrCmp $0 0 +2
+    SendMessage $0 16 0 0
+  FindWindow $0 "BornomalaSnippetClass" ""
+  StrCmp $0 0 +2
+    SendMessage $0 16 0 0
+  FindWindow $0 "BornomalaChangelogClass" ""
   StrCmp $0 0 done_close
     SendMessage $0 16 0 0
 
@@ -389,8 +410,21 @@ FunctionEnd
 Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCore
   SectionIn RO
   SetShellVarContext all
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
   SetOutPath "$INSTDIR"
-  
+
+  ; Check previous installed version (checking both native 64-bit and WOW6432Node views)
+  ReadRegStr $1 HKLM "${PRODUCT_DIR_REGKEY}" "Version"
+  ${If} $1 == ""
+    SetRegView 32
+    ReadRegStr $1 HKLM "${PRODUCT_DIR_REGKEY}" "Version"
+    ${If} ${RunningX64}
+      SetRegView 64
+    ${EndIf}
+  ${EndIf}
+
   ; Ensure any previous running instances are terminated so files are not locked
   DetailPrint "পূর্বের চালু থাকা ইনস্ট্যান্স বন্ধ করা হচ্ছে..."
   Call CloseRunningInstances
@@ -399,9 +433,20 @@ Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCor
   ; Write Native Windows GUI Application & Libraries
   File "/oname=bornomala.exe" "../target/x86_64-pc-windows-gnu/release/bornomala.exe"
   File "/oname=bornomala_tsf.dll" "../target/x86_64-pc-windows-gnu/release/bornomala_tsf.dll"
+  File "/oname=bornomala_tsf_x86.dll" "../target/i686-pc-windows-gnu/release/bornomala_tsf.dll"
   File "/oname=bornomala-cli.exe" "../target/x86_64-pc-windows-gnu/release/bornomala-cli.exe"
   File "/oname=TERMS.txt" "terms.txt"
   File "bornomala.ico"
+
+  ; Stage layout definitions
+  CreateDirectory "$INSTDIR\data\layouts"
+  SetOutPath "$INSTDIR\data\layouts"
+  File "../data/layouts/classic_unicode.json"
+  File "../data/layouts/classic_ansi.json"
+  File "../data/layouts/unijoy.json"
+  File "../data/layouts/national_jatiya.json"
+  File "../data/layouts/probhat.json"
+  File "../data/layouts/phonetic_rules.json"
 
   ; Out branding assets
   CreateDirectory "$INSTDIR\assets\branding"
@@ -414,14 +459,22 @@ Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCor
   File "/oname=bornomala_icon_512.png" "../assets/branding/bornomala_icon_512.png"
   SetOutPath "$INSTDIR"
 
-  ; Register TSF InprocServer32 COM server system-wide (64-bit native)
+  ; Register TSF InprocServer32 COM server system-wide (both 64-bit & 32-bit on x64 Windows)
   DetailPrint "রেজিস্ট্রি করা হচ্ছে TSF COM টেক্সট সার্ভিস..."
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
-    ExecWait 'regsvr32.exe /s "$INSTDIR\bornomala_tsf.dll"'
+    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bornomala_tsf.dll"'
     ${EnableX64FSRedirection}
+    ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s "$INSTDIR\bornomala_tsf_x86.dll"'
   ${Else}
-    ExecWait 'regsvr32.exe /s "$INSTDIR\bornomala_tsf.dll"'
+    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bornomala_tsf_x86.dll"'
+  ${EndIf}
+
+  ; Mark one-time Changelog screen if upgrading from a previous version
+  ${If} $1 != ""
+    ${If} $1 != "${PRODUCT_VERSION}"
+      WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "PendingChangelog" "${PRODUCT_VERSION}"
+    ${EndIf}
   ${EndIf}
 
   ; Write Application Registry Keys in HKLM
@@ -543,10 +596,11 @@ Section "Uninstall"
   DetailPrint "TSF টেক্সট সার্ভিস আনরেজিস্টার করা হচ্ছে..."
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
-    ExecWait 'regsvr32.exe /s /u "$INSTDIR\bornomala_tsf.dll"'
+    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf.dll"'
     ${EnableX64FSRedirection}
+    ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf_x86.dll"'
   ${Else}
-    ExecWait 'regsvr32.exe /s /u "$INSTDIR\bornomala_tsf.dll"'
+    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bornomala_tsf_x86.dll"'
   ${EndIf}
 
   ; Remove Auto-Startup registry
@@ -556,6 +610,12 @@ Section "Uninstall"
   ; Remove Application & Uninstall Registry Keys
   DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
   DeleteRegKey HKLM "${PRODUCT_DIR_REGKEY}"
+  SetRegView 32
+  DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
+  DeleteRegKey HKLM "${PRODUCT_DIR_REGKEY}"
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
 
   ; Remove Shortcuts
   Delete "$DESKTOP\Bornomala (বর্ণমালা).lnk"
@@ -567,10 +627,16 @@ Section "Uninstall"
   ; Remove Installed Files
   Delete "$INSTDIR\bornomala.exe"
   Delete "$INSTDIR\bornomala_tsf.dll"
+  Delete "$INSTDIR\bornomala_tsf_x86.dll"
   Delete "$INSTDIR\bornomala-cli.exe"
   Delete "$INSTDIR\bornomala.ico"
   Delete "$INSTDIR\TERMS.txt"
   Delete "$INSTDIR\Uninstall.exe"
+
+  ; Remove layouts
+  Delete "$INSTDIR\data\layouts\*.json"
+  RMDir "$INSTDIR\data\layouts"
+  RMDir "$INSTDIR\data"
 
   ; Remove fonts in app folder
   Delete "$INSTDIR\fonts\*.ttf"

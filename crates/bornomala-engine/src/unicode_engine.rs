@@ -54,6 +54,7 @@ pub enum RetroactiveRephResult {
 pub struct UnicodeClassicEngine {
     layout: LayoutDefinition,
     backspace_mode: BackspaceMode,
+    bangla_digits: bool,
     pending_prebase_kar: Option<char>,
     pending_reph: bool,
     last_inserted: Vec<char>,
@@ -70,14 +71,28 @@ impl UnicodeClassicEngine {
         Self {
             layout,
             backspace_mode,
+            bangla_digits: true,
             pending_prebase_kar: None,
             pending_reph: false,
             last_inserted: Vec::new(),
         }
     }
 
+    pub fn layout(&self) -> &LayoutDefinition {
+        &self.layout
+    }
+
     pub fn set_layout(&mut self, layout: LayoutDefinition) {
         self.layout = layout;
+        self.reset_state();
+    }
+
+    pub fn set_bangla_digits(&mut self, enabled: bool) {
+        self.bangla_digits = enabled;
+    }
+
+    pub fn bangla_digits(&self) -> bool {
+        self.bangla_digits
     }
 
     pub fn set_backspace_mode(&mut self, mode: BackspaceMode) {
@@ -193,6 +208,14 @@ impl UnicodeClassicEngine {
             return EngineAction::pass_through();
         }
 
+        // Respect English vs Bangla numerals setting
+        if !self.bangla_digits && !event.shift && (48..=57).contains(&event.key_code) {
+            if let Some(digit) = char::from_u32(event.key_code) {
+                self.last_inserted.push(digit);
+                return EngineAction::insert(digit.to_string());
+            }
+        }
+
         // Determine mapped character from layout
         let mapped = if let Some(m) = self.layout.lookup(event.key_code, event.shift, false) {
             m
@@ -271,7 +294,11 @@ impl UnicodeClassicEngine {
         }
 
         // 2. Check for pre-base vowel signs typed before consonant (ি, ে, ৈ)
-        if chars.len() == 1 && is_prebase_kar(first_ch) {
+        // Only reorder visually in Bijoy/UniJoy-style layouts (`!logical_vowel_order`).
+        if !self.layout.metadata.logical_vowel_order
+            && chars.len() == 1
+            && is_prebase_kar(first_ch)
+        {
             self.pending_prebase_kar = Some(first_ch);
             return EngineAction {
                 edits: Vec::new(),
@@ -401,5 +428,13 @@ impl UnicodeClassicEngine {
                 EngineAction::delete_back(count)
             }
         }
+    }
+
+    /// Returns true if the Unicode engine should handle Backspace itself
+    /// (pending visual vowel sign/reph or tracked recent cluster characters).
+    pub fn should_consume_backspace(&self) -> bool {
+        self.pending_prebase_kar.is_some()
+            || self.pending_reph
+            || !self.last_inserted.is_empty()
     }
 }

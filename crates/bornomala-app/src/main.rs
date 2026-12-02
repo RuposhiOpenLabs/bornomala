@@ -43,14 +43,15 @@ fn main() {
 
     let converter_only = args.iter().any(|a| a == "--converter" || a == "-c");
     let startup_mode = args.iter().any(|a| a == "--startup" || a == "-s");
+    let post_update = args.iter().any(|a| a == "--post-update");
 
     #[cfg(target_os = "windows")]
     {
-        win32::run_app(converter_only, startup_mode);
+        win32::run_app(converter_only, startup_mode, post_update);
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        stub::run_app(converter_only, startup_mode);
+        stub::run_app(converter_only, startup_mode, post_update);
     }
 }

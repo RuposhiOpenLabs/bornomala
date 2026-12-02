@@ -11,18 +11,21 @@ pub mod unicode_engine;
 pub use ansi_engine::AnsiClassicEngine;
 pub use config::{AppConfig, CustomRule};
 pub use conveniences::{
-    amount_to_bangla_words, amount_to_english_words, convert_digits, get_preloaded_fonts,
-    gregorian_to_bangla, AppProfileManager, AutostartManager, BanglaDate, FontConflictAction,
-    FontInstallScope, PreloadedFont, StartupOptions, TextExpander, DEFAULT_SPLASH_DURATION_MS,
+    amount_to_bangla_words, amount_to_english_words, convert_digits,
+    detect_inline_kothay_trigger, get_preloaded_fonts, gregorian_to_bangla, parse_numeric_amount,
+    AppProfileManager, AutostartManager, BanglaDate, FontConflictAction, FontInstallScope,
+    PreloadedFont, SnippetEntry, StartupOptions, TextExpander, DEFAULT_SPLASH_DURATION_MS,
     PRELOADED_FONTS, REGISTRY_RUN_KEY, REGISTRY_VALUE_NAME,
 };
 pub use converter::BanglaConverter;
 pub use doc_converter::{
-    convert_file, default_output_path, ConversionDirection, ConversionReport, DocConvertError,
-    DocumentFormat,
+    convert_batch, convert_file, default_output_path, discover_convertible_files,
+    ConversionDirection, ConversionReport, DocConvertError, DocumentFormat,
 };
 pub use events::{BackspaceMode, EngineAction, InputScheme, KeyEvent, Suggestion, TextEdit};
-pub use layout::{load_default_ansi_layout, load_default_unicode_layout, LayoutDefinition};
+pub use layout::{
+    load_default_ansi_layout, load_default_unicode_layout, LayoutDefinition, LayoutRegistry,
+};
 pub use phonetic::PhoneticEngine;
 pub use unicode_engine::UnicodeClassicEngine;
 
@@ -37,6 +40,9 @@ pub struct BornomalaEngine {
     expander: TextExpander,
     app_profiles: AppProfileManager,
     buffer_history: String,
+    host_tail_buffer: String,
+    kothay_inline_trigger: String,
+    bangla_digits: bool,
 }
 
 impl Default for BornomalaEngine {
@@ -56,6 +62,9 @@ impl BornomalaEngine {
             expander: TextExpander::default(),
             app_profiles: AppProfileManager::new(default_scheme),
             buffer_history: String::new(),
+            host_tail_buffer: String::new(),
+            kothay_inline_trigger: "===".to_string(),
+            bangla_digits: true,
         }
     }
 
@@ -116,6 +125,7 @@ impl BornomalaEngine {
         self.ansi_engine.reset_state();
         self.phonetic_engine.reset_state();
         self.buffer_history.clear();
+        self.host_tail_buffer.clear();
     }
 
     /// Commit or discard transient composition silently when interrupted by an external
@@ -125,12 +135,66 @@ impl BornomalaEngine {
         self.unicode_engine.reset_state();
         self.ansi_engine.reset_state();
         self.buffer_history.clear();
+        self.host_tail_buffer.clear();
     }
 
-    /// Apply persistent configuration options and custom expansion rules.
+    pub fn unicode_engine(&self) -> &UnicodeClassicEngine {
+        &self.unicode_engine
+    }
+
+    pub fn unicode_engine_mut(&mut self) -> &mut UnicodeClassicEngine {
+        &mut self.unicode_engine
+    }
+
+    pub fn ansi_engine(&self) -> &AnsiClassicEngine {
+        &self.ansi_engine
+    }
+
+    pub fn bangla_digits(&self) -> bool {
+        self.bangla_digits
+    }
+
+    pub fn set_bangla_digits(&mut self, enabled: bool) {
+        self.bangla_digits = enabled;
+        self.unicode_engine.set_bangla_digits(enabled);
+        self.phonetic_engine.set_bangla_digits(enabled);
+    }
+
+    /// Apply persistent configuration options, layout selection, per-app profiles, and custom rules.
     pub fn apply_config(&mut self, cfg: &AppConfig) {
-        self.phonetic_engine
-            .set_options(cfg.auto_dari, cfg.enable_suggestions);
+        self.bangla_digits = cfg.bangla_digits;
+        self.kothay_inline_trigger = cfg.kothay_inline_trigger.trim().to_string();
+
+        self.unicode_engine.set_bangla_digits(cfg.bangla_digits);
+        self.unicode_engine.set_backspace_mode(if cfg.atomic_backspace {
+            BackspaceMode::Atomic
+        } else {
+            BackspaceMode::Component
+        });
+        let target_layout = LayoutRegistry::load_unicode_layout_by_id(&cfg.active_unicode_layout);
+        if self.unicode_engine.layout().metadata.id != target_layout.metadata.id {
+            self.unicode_engine.set_layout(target_layout);
+        }
+
+        self.phonetic_engine.set_extended_options(
+            cfg.auto_dari,
+            cfg.enable_suggestions,
+            cfg.bangla_digits,
+            cfg.enable_aliases,
+        );
+        {
+            let core_cfg = self.phonetic_engine.core_mut().config_mut();
+            core_cfg.enable_aliases = cfg.enable_aliases;
+            core_cfg.custom_rules.clear();
+            for rule in &cfg.custom_rules {
+                if rule.enabled {
+                    core_cfg
+                        .custom_rules
+                        .insert(rule.trigger.clone(), rule.replacement.clone());
+                }
+            }
+        }
+
         self.expander = TextExpander::default();
         for rule in &cfg.custom_rules {
             if rule.enabled {
@@ -138,6 +202,19 @@ impl BornomalaEngine {
                     .insert_snippet(rule.trigger.clone(), rule.replacement.clone());
             }
         }
+        for (trig, val) in &cfg.custom_snippets {
+            if !trig.trim().is_empty() && !val.is_empty() {
+                self.expander.insert_snippet(trig.clone(), val.clone());
+            }
+        }
+
+        // Per-App Automatic Mode Switching (strictly defaults to OFF / false)
+        self.app_profiles.set_enabled(cfg.per_app_mode_switching);
+        if let Some(def_scheme) = AppProfileManager::parse_scheme(&cfg.default_mode) {
+            self.app_profiles.set_default_scheme(def_scheme);
+        }
+        self.app_profiles
+            .apply_overrides(&cfg.app_profile_overrides);
     }
 
     /// Set backspace handling mode (Atomic vs Component).
@@ -246,11 +323,101 @@ impl BornomalaEngine {
         None
     }
 
+    fn truncate_tail(buf: &mut String, max_chars: usize, keep_chars: usize) {
+        let count = buf.chars().count();
+        if count > max_chars {
+            let drop_count = count - keep_chars;
+            if let Some((byte_idx, _)) = buf.char_indices().nth(drop_count) {
+                buf.drain(..byte_idx);
+            }
+        }
+    }
+
+    fn update_host_tail(&mut self, event: &KeyEvent, action: &EngineAction) {
+        if !event.is_down {
+            return;
+        }
+        if action.edits.is_empty() {
+            if matches!(
+                event.key_code,
+                0x10..=0x14 | 0x5B..=0x5D | 0x90..=0x91 | 0xA0..=0xA5
+            ) {
+                return;
+            }
+            return;
+        }
+        for edit in &action.edits {
+            match edit {
+                TextEdit::Insert(text) => self.host_tail_buffer.push_str(text),
+                TextEdit::ReplaceLast { count, text } => {
+                    for _ in 0..*count {
+                        self.host_tail_buffer.pop();
+                    }
+                    self.host_tail_buffer.push_str(text);
+                }
+                TextEdit::DeleteBack(count) => {
+                    for _ in 0..*count {
+                        self.host_tail_buffer.pop();
+                    }
+                }
+                TextEdit::PassThrough => {
+                    if event.key_code == 0x08 {
+                        self.host_tail_buffer.pop();
+                    } else if matches!(
+                        event.key_code,
+                        0x10..=0x14 | 0x5B..=0x5D | 0x90..=0x91 | 0xA0..=0xA5
+                    ) {
+                        // Ignore bare modifier keys
+                    } else if event.ctrl
+                        || event.alt
+                        || event.key_code == 0x1B
+                        || event.key_code == 0x09
+                        || event.key_code == 0x0D
+                        || event.ch.map_or(true, |c| c.is_control())
+                    {
+                        self.host_tail_buffer.clear();
+                    } else if let Some(ch) = event.ch {
+                        self.host_tail_buffer.push(ch);
+                    }
+                }
+            }
+        }
+        Self::truncate_tail(&mut self.host_tail_buffer, 64, 48);
+    }
+
     /// Process a physical key event through the active scheme.
     pub fn process_key(&mut self, event: &KeyEvent) -> EngineAction {
         // 1. Check for global shortcut mode switching first
         if let Some(action) = self.check_shortcut_toggle(event) {
+            self.host_tail_buffer.clear();
             return action;
+        }
+
+        // 1b. Inline Number-to-Kothay macro (`<number><trigger>` + Enter) across all modes
+        if event.is_down
+            && event.key_code == 0x0D
+            && !event.ctrl
+            && !event.alt
+            && !self.kothay_inline_trigger.is_empty()
+        {
+            if let Some((replace_count, words)) = detect_inline_kothay_trigger(
+                &self.host_tail_buffer,
+                &self.kothay_inline_trigger,
+                false,
+            ) {
+                self.reset_all_states();
+                let act = EngineAction {
+                    edits: vec![TextEdit::ReplaceLast {
+                        count: replace_count,
+                        text: words,
+                    }],
+                    composition: None,
+                    suggestions: Vec::new(),
+                    status_message: Some("সংখ্যা কথায় রূপান্তরিত হয়েছে".to_string()),
+                    consumed: true,
+                };
+                return act;
+            }
         }
 
         let prev_roman_len = self.phonetic_engine.roman_buffer().chars().count();
@@ -267,6 +434,8 @@ impl BornomalaEngine {
         if !event.is_down {
             return action;
         }
+
+        self.update_host_tail(event, &action);
 
         if event.ctrl || event.alt || self.scheme == InputScheme::PassThrough {
             self.buffer_history.clear();
@@ -293,16 +462,10 @@ impl BornomalaEngine {
             return action;
         }
 
-        // 3. Track printable characters for text expander triggers
+        // 3. Track printable characters for text expander triggers (`;date`, `;sub`, custom)
         if let Some(ch) = event.ch {
             self.buffer_history.push(ch);
-            let char_count = self.buffer_history.chars().count();
-            if char_count > 30 {
-                let drop_count = char_count - 20;
-                if let Some((byte_idx, _)) = self.buffer_history.char_indices().nth(drop_count) {
-                    self.buffer_history.drain(..byte_idx);
-                }
-            }
+            Self::truncate_tail(&mut self.buffer_history, 30, 20);
 
             if let Some((trigger, replacement)) = self.expander.check_buffer(&self.buffer_history) {
                 let trigger_len = trigger.chars().count();
@@ -316,10 +479,11 @@ impl BornomalaEngine {
                 };
                 self.phonetic_engine.reset_state();
                 self.buffer_history.clear();
+                self.host_tail_buffer.clear();
                 return EngineAction {
                     edits: vec![TextEdit::ReplaceLast {
                         count: replace_count,
-                        text: replacement.clone(),
+                        text: replacement,
                     }],
                     composition: None,
                     suggestions: Vec::new(),
@@ -341,9 +505,126 @@ impl BornomalaEngine {
         self.converter.ansi_to_unicode(text)
     }
 
-    /// Notify application switch to remember last scheme.
-    pub fn on_application_focus(&mut self, app_name: &str) {
-        let preferred = self.app_profiles.get_scheme_for_app(app_name);
-        self.set_scheme(preferred);
+    /// Notify application switch. Only changes the active scheme when
+    /// Per-App Automatic Mode Switching (`cfg.per_app_mode_switching`) is turned ON.
+    pub fn on_application_focus(&mut self, app_name: &str) -> bool {
+        if let Some(preferred) = self.app_profiles.resolve_on_focus(app_name) {
+            if preferred != self.scheme {
+                self.set_scheme(preferred);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Lightweight non-mutating check for whether `event` should be intercepted
+    /// (used by TSF `ITfKeyEventSink::OnTestKeyDown`).
+    pub fn should_consume_key_preview(&self, event: &KeyEvent) -> bool {
+        if !event.is_down || event.ctrl || event.alt {
+            return false;
+        }
+
+        // Inline Number-to-Kothay macro works on Enter across all modes (including PassThrough).
+        if event.key_code == 0x0D
+            && !self.kothay_inline_trigger.is_empty()
+            && detect_inline_kothay_trigger(
+                &self.host_tail_buffer,
+                &self.kothay_inline_trigger,
+                false,
+            )
+            .is_some()
+        {
+            return true;
+        }
+
+        match self.scheme {
+            InputScheme::PassThrough => false,
+            InputScheme::Phonetic => {
+                let composing = !self.phonetic_engine.roman_buffer().is_empty();
+                match event.key_code {
+                    0x08 | 0x20 | 0x0D | 0x1B => composing,
+                    0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDE => true,
+                    _ => event.ch.is_some_and(|c| !c.is_control()),
+                }
+            }
+            InputScheme::ClassicUnicode => match event.key_code {
+                0x08 => self.unicode_engine.should_consume_backspace(),
+                0x20 => true,
+                0x0D | 0x1B | 0x09 => false,
+                0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDE => true,
+                _ => event.ch.is_some_and(|c| !c.is_control()),
+            },
+            InputScheme::ClassicAnsi => match event.key_code {
+                0x08 | 0x0D | 0x1B | 0x09 => false,
+                0x20 | 0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDE => true,
+                _ => event.ch.is_some_and(|c| !c.is_control()),
+            },
+        }
+    }
+
+    /// Clear transient composition/layout chaining state after unhandled host
+    /// navigation keys (arrows, Home/End, Tab, Esc, Enter).
+    pub fn notify_host_navigation(&mut self) {
+        self.unicode_engine.reset_state();
+        self.ansi_engine.reset_state();
+        self.buffer_history.clear();
+        self.host_tail_buffer.clear();
+    }
+}
+
+#[cfg(test)]
+mod phase1_tests {
+    use super::*;
+
+    #[test]
+    fn test_per_app_switching_default_off_and_opt_in() {
+        let mut engine = BornomalaEngine::new(InputScheme::Phonetic);
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.per_app_mode_switching);
+
+        engine.apply_config(&cfg);
+        assert!(!engine.on_application_focus("winword.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::Phonetic);
+
+        // Explicitly opt in -> switches winword.exe to ClassicAnsi
+        cfg.per_app_mode_switching = true;
+        engine.apply_config(&cfg);
+        assert!(engine.on_application_focus("winword.exe"));
+        assert_eq!(engine.active_scheme(), InputScheme::ClassicAnsi);
+    }
+
+    #[test]
+    fn test_inline_kothay_macro_and_english_digits() {
+        let mut engine = BornomalaEngine::new(InputScheme::PassThrough);
+        let cfg = AppConfig::default();
+        engine.apply_config(&cfg);
+
+        for c in "1250===".chars() {
+            engine.process_key(&KeyEvent::new_down(c as u32, Some(c), false, false, false));
+        }
+        let enter = engine.process_key(&KeyEvent::new_down(0x0D, Some('\r'), false, false, false));
+        assert!(enter.consumed);
+        assert_eq!(
+            enter.edits,
+            vec![TextEdit::ReplaceLast {
+                count: 7,
+                text: "এক হাজার দুই শত পঞ্চাশ টাকা মাত্র".to_string()
+            }]
+        );
+
+        // Check Probhat + English digit toggle
+        let mut cfg2 = AppConfig::default();
+        cfg2.active_unicode_layout = "probhat".to_string();
+        cfg2.bangla_digits = false;
+        engine.apply_config(&cfg2);
+        engine.set_scheme(InputScheme::ClassicUnicode);
+
+        // Probhat logical order: k -> ক, i -> ি, '4' -> '4'
+        let k = engine.process_key(&KeyEvent::new_down(75, Some('k'), false, false, false));
+        let i = engine.process_key(&KeyEvent::new_down(73, Some('i'), false, false, false));
+        let d4 = engine.process_key(&KeyEvent::new_down(52, Some('4'), false, false, false));
+        assert_eq!(k.edits, vec![TextEdit::Insert("ক".to_string())]);
+        assert_eq!(i.edits, vec![TextEdit::Insert("ি".to_string())]);
+        assert_eq!(d4.edits, vec![TextEdit::Insert("4".to_string())]);
     }
 }

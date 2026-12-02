@@ -8,21 +8,34 @@
 //! 2. Universal document converter for DOCX, PDF, and TXT preserving 100% layout and styles.
 
 use super::api::*;
+use super::theme::WinTheme;
 use bornomala_engine::converter::BanglaConverter;
 use bornomala_engine::doc_converter::{
-    convert_file, default_output_path, ConversionDirection, DocumentFormat,
+    convert_batch, convert_file, default_output_path, discover_convertible_files,
+    ConversionDirection, DocumentFormat,
+};
+use bornomala_engine::{
+    amount_to_bangla_words, amount_to_english_words, parse_numeric_amount, AppConfig,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 pub const CONV_WIDTH: i32 = 840;
 pub const CONV_HEIGHT: i32 = 720;
 
+const WM_BATCH_PROGRESS: u32 = WM_USER + 450;
+const WM_BATCH_DONE: u32 = WM_USER + 451;
+
 static IS_STANDALONE: AtomicBool = AtomicBool::new(false);
+static BATCH_QUEUE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BATCH_STATUS_MSG: Mutex<String> = Mutex::new(String::new());
+static BATCH_RUNNING: AtomicBool = AtomicBool::new(false);
 
 // Child control IDs
 const IDC_TAB_TEXT: usize = 110;
 const IDC_TAB_DOC: usize = 111;
+const IDC_TAB_KOTHAY: usize = 112;
 
 // Text conversion IDs
 const IDC_EDIT_UNICODE: usize = 101;
@@ -35,7 +48,7 @@ const IDC_BTN_CLEAR: usize = 205;
 const IDC_LBL_U: usize = 206;
 const IDC_LBL_A: usize = 207;
 
-// Document conversion IDs
+// Document & Batch conversion IDs
 const IDC_DOC_SRC_LBL: usize = 401;
 const IDC_DOC_SRC_EDIT: usize = 402;
 const IDC_DOC_SRC_BTN: usize = 403;
@@ -50,13 +63,31 @@ const IDC_DOC_RESULT_LBL: usize = 411;
 const IDC_DOC_OPEN_FOLDER: usize = 412;
 const IDC_DOC_OPEN_FILE: usize = 413;
 const IDC_DOC_FORMAT_BADGE: usize = 414;
+const IDC_DOC_BATCH_FILES_BTN: usize = 415;
+const IDC_DOC_BATCH_FOLDER_BTN: usize = 416;
+
+// Number to Words ("কথায় রূপান্তর") IDs
+const IDC_KOTHAY_IN_LBL: usize = 501;
+const IDC_KOTHAY_INPUT: usize = 502;
+const IDC_KOTHAY_BTN_CONV: usize = 503;
+const IDC_KOTHAY_PRESET_1: usize = 504;
+const IDC_KOTHAY_PRESET_2: usize = 505;
+const IDC_KOTHAY_PRESET_3: usize = 506;
+const IDC_KOTHAY_PRESET_4: usize = 507;
+const IDC_KOTHAY_BN_LBL: usize = 508;
+const IDC_KOTHAY_BN_OUT: usize = 509;
+const IDC_KOTHAY_BN_COPY: usize = 510;
+const IDC_KOTHAY_EN_LBL: usize = 511;
+const IDC_KOTHAY_EN_OUT: usize = 512;
+const IDC_KOTHAY_EN_COPY: usize = 513;
+const IDC_KOTHAY_HINT_LBL: usize = 514;
 
 // Status Bar
 const IDC_LABEL_STATUS: usize = 301;
 
 // Global Handles
 static mut CONVERTER_HWND: HWND = 0;
-static mut CURRENT_TAB: usize = 0; // 0 = Text, 1 = Document
+static mut CURRENT_TAB: usize = 0; // 0 = Text, 1 = Document/Batch, 2 = Kothay
 
 // Fonts & Brushes
 static mut FONT_TITLE: HFONT = 0;
@@ -83,6 +114,8 @@ static mut LBL_A_HWND: HWND = 0;
 static mut DOC_SRC_LBL_HWND: HWND = 0;
 static mut DOC_SRC_EDIT_HWND: HWND = 0;
 static mut DOC_SRC_BTN_HWND: HWND = 0;
+static mut DOC_BATCH_FILES_BTN_HWND: HWND = 0;
+static mut DOC_BATCH_FOLDER_BTN_HWND: HWND = 0;
 static mut DOC_DIR_LBL_HWND: HWND = 0;
 static mut DOC_RADIO_A2U_HWND: HWND = 0;
 static mut DOC_RADIO_U2A_HWND: HWND = 0;
@@ -95,9 +128,25 @@ static mut DOC_OPEN_FOLDER_HWND: HWND = 0;
 static mut DOC_OPEN_FILE_HWND: HWND = 0;
 static mut DOC_FORMAT_BADGE_HWND: HWND = 0;
 
+// Kothay HWNDs
+static mut KOTHAY_IN_LBL_HWND: HWND = 0;
+static mut KOTHAY_INPUT_HWND: HWND = 0;
+static mut KOTHAY_BTN_CONV_HWND: HWND = 0;
+static mut KOTHAY_PRESET1_HWND: HWND = 0;
+static mut KOTHAY_PRESET2_HWND: HWND = 0;
+static mut KOTHAY_PRESET3_HWND: HWND = 0;
+static mut KOTHAY_PRESET4_HWND: HWND = 0;
+static mut KOTHAY_BN_LBL_HWND: HWND = 0;
+static mut KOTHAY_BN_OUT_HWND: HWND = 0;
+static mut KOTHAY_BN_COPY_HWND: HWND = 0;
+static mut KOTHAY_EN_LBL_HWND: HWND = 0;
+static mut KOTHAY_EN_OUT_HWND: HWND = 0;
+static mut KOTHAY_EN_COPY_HWND: HWND = 0;
+static mut KOTHAY_HINT_LBL_HWND: HWND = 0;
+
 // Status HWND
 static mut STATUS_HWND: HWND = 0;
-static mut LAST_CONVERTED_OUTPUT: Option<PathBuf> = None;
+static LAST_CONVERTED_OUTPUT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub struct ConverterWindow;
 
@@ -105,6 +154,34 @@ impl ConverterWindow {
     pub fn open_standalone() {
         IS_STANDALONE.store(true, Ordering::SeqCst);
         Self::open();
+    }
+
+    pub fn open_kothay_tab() {
+        Self::open();
+        unsafe {
+            if CONVERTER_HWND != 0 {
+                switch_tab(2);
+                InvalidateRect(CONVERTER_HWND, std::ptr::null(), 1);
+            }
+        }
+    }
+
+    pub fn reload_theme() {
+        unsafe {
+            if CONVERTER_HWND != 0 {
+                let th = WinTheme::current();
+                if BRUSH_BG != 0 {
+                    DeleteObject(BRUSH_BG);
+                }
+                if BRUSH_WHITE != 0 {
+                    DeleteObject(BRUSH_WHITE);
+                }
+                BRUSH_BG = CreateSolidBrush(th.bg);
+                BRUSH_WHITE = CreateSolidBrush(th.surface);
+                WinTheme::apply_dwm_titlebar(CONVERTER_HWND);
+                InvalidateRect(CONVERTER_HWND, std::ptr::null(), TRUE);
+            }
+        }
     }
 
     pub fn open() {
@@ -117,13 +194,14 @@ impl ConverterWindow {
 
             let hinst = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("BornomalaConverterClass");
+            let th = WinTheme::current();
             let mut wc: WNDCLASSEXW = std::mem::zeroed();
             wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
             wc.lpfnWndProc = Some(converter_wnd_proc);
             wc.hInstance = hinst;
             wc.hCursor = LoadCursorW(0, 32512 as *const u16);
-            BRUSH_BG = CreateSolidBrush(rgb(251, 243, 220)); // Heritage Parchment #fbf3dc
-            BRUSH_WHITE = CreateSolidBrush(rgb(255, 255, 255));
+            BRUSH_BG = CreateSolidBrush(th.bg);
+            BRUSH_WHITE = CreateSolidBrush(th.surface);
             wc.hbrBackground = BRUSH_BG;
             wc.lpszClassName = class_name.as_ptr();
 
@@ -249,6 +327,7 @@ impl ConverterWindow {
             );
 
             CONVERTER_HWND = hwnd;
+            WinTheme::apply_dwm_titlebar(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
         }
@@ -269,16 +348,16 @@ unsafe extern "system" fn converter_wnd_proc(
             let btn_cls = to_wide("BUTTON");
 
             // -------------------------------------------------------------
-            // Tabs Bar: Text Converter vs Document Converter
+            // Tabs Bar: Live Text | Document & Batch | Number to Words
             // -------------------------------------------------------------
             let btn_tab_text = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("📝 টেক্সট রূপান্তর (Live Text)").as_ptr(),
+                to_wide("📝 টেক্সট রূপান্তর (Live)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 20,
                 80,
-                240,
+                220,
                 34,
                 hwnd,
                 IDC_TAB_TEXT,
@@ -290,11 +369,11 @@ unsafe extern "system" fn converter_wnd_proc(
             let btn_tab_doc = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("📄 নথি ও ফাইল রূপান্তর (DOCX, DOC, PDF, TXT)").as_ptr(),
+                to_wide("📄 নথি ও ব্যাচ রূপান্তর (DOCX/PDF/Folder)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                268,
+                248,
                 80,
-                340,
+                300,
                 34,
                 hwnd,
                 IDC_TAB_DOC,
@@ -302,6 +381,22 @@ unsafe extern "system" fn converter_wnd_proc(
                 std::ptr::null_mut(),
             );
             SendMessageW(btn_tab_doc, WM_SETFONT, FONT_BTN as WPARAM, 1);
+
+            let btn_tab_kothay = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("🔢 কথায় রূপান্তর (Number to Words)").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                556,
+                80,
+                248,
+                34,
+                hwnd,
+                IDC_TAB_KOTHAY,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_tab_kothay, WM_SETFONT, FONT_BTN as WPARAM, 1);
 
             // -------------------------------------------------------------
             // TAB 1: TEXT CONVERSION CONTROLS
@@ -505,7 +600,7 @@ unsafe extern "system" fn converter_wnd_proc(
                 WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
                 20,
                 150,
-                620,
+                404,
                 32,
                 hwnd,
                 IDC_DOC_SRC_EDIT,
@@ -518,11 +613,11 @@ unsafe extern "system" fn converter_wnd_proc(
             let doc_src_btn = CreateWindowExW(
                 0,
                 btn_cls.as_ptr(),
-                to_wide("📂 ফাইল ব্রাউজ (Browse)").as_ptr(),
+                to_wide("📄 একক ফাইল").as_ptr(),
                 WS_CHILD | BS_PUSHBUTTON,
-                648,
+                432,
                 149,
-                156,
+                114,
                 34,
                 hwnd,
                 IDC_DOC_SRC_BTN,
@@ -532,14 +627,48 @@ unsafe extern "system" fn converter_wnd_proc(
             SendMessageW(doc_src_btn, WM_SETFONT, FONT_BTN as WPARAM, 1);
             DOC_SRC_BTN_HWND = doc_src_btn;
 
+            let doc_batch_files_btn = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("📑 একাধিক ফাইল").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                552,
+                149,
+                122,
+                34,
+                hwnd,
+                IDC_DOC_BATCH_FILES_BTN,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(doc_batch_files_btn, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            DOC_BATCH_FILES_BTN_HWND = doc_batch_files_btn;
+
+            let doc_batch_folder_btn = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("📁 ফোল্ডার ব্যাচ").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                680,
+                149,
+                124,
+                34,
+                hwnd,
+                IDC_DOC_BATCH_FOLDER_BTN,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(doc_batch_folder_btn, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            DOC_BATCH_FOLDER_BTN_HWND = doc_batch_folder_btn;
+
             let doc_badge = CreateWindowExW(
                 0,
                 static_cls.as_ptr(),
-                to_wide("ফরম্যাট: নির্বাচন করুন").as_ptr(),
+                to_wide("ফরম্যাট / ব্যাচ কিউ: নির্বাচন করুন").as_ptr(),
                 WS_CHILD,
                 20,
                 186,
-                300,
+                600,
                 18,
                 hwnd,
                 IDC_DOC_FORMAT_BADGE,
@@ -724,6 +853,208 @@ unsafe extern "system" fn converter_wnd_proc(
             DOC_OPEN_FILE_HWND = doc_open_file;
 
             // -------------------------------------------------------------
+            // TAB 3: NUMBER TO WORDS ("কথায় রূপান্তর") CONTROLS (Initially Hidden)
+            // -------------------------------------------------------------
+            let k_in_lbl = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide("সংখ্যা লিখুন (বাংলা ১২৫০.৫০ অথবা ইংরেজি 1250.50 — কমা ও ৳ গ্রহণযোগ্য):").as_ptr(),
+                WS_CHILD,
+                20,
+                130,
+                780,
+                22,
+                hwnd,
+                IDC_KOTHAY_IN_LBL,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_in_lbl, WM_SETFONT, FONT_LABEL_BOLD as WPARAM, 1);
+            KOTHAY_IN_LBL_HWND = k_in_lbl;
+
+            let k_input = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                edit_cls.as_ptr(),
+                to_wide("1250.50").as_ptr(),
+                WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
+                20,
+                156,
+                590,
+                36,
+                hwnd,
+                IDC_KOTHAY_INPUT,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_input, WM_SETFONT, FONT_TEXT_BOX as WPARAM, 1);
+            KOTHAY_INPUT_HWND = k_input;
+
+            let k_btn_conv = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("✨ কথায় রূপান্তর করুন").as_ptr(),
+                WS_CHILD | BS_DEFPUSHBUTTON,
+                620,
+                155,
+                184,
+                38,
+                hwnd,
+                IDC_KOTHAY_BTN_CONV,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_btn_conv, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            KOTHAY_BTN_CONV_HWND = k_btn_conv;
+
+            let mk_preset = |x: i32, text: &str, id: usize| -> HWND {
+                let b = CreateWindowExW(
+                    0,
+                    btn_cls.as_ptr(),
+                    to_wide(text).as_ptr(),
+                    WS_CHILD | BS_PUSHBUTTON,
+                    x,
+                    202,
+                    124,
+                    28,
+                    hwnd,
+                    id,
+                    hinst,
+                    std::ptr::null_mut(),
+                );
+                SendMessageW(b, WM_SETFONT, FONT_BTN as WPARAM, 1);
+                b
+            };
+            KOTHAY_PRESET1_HWND = mk_preset(20, "১,০০০", IDC_KOTHAY_PRESET_1);
+            KOTHAY_PRESET2_HWND = mk_preset(152, "৫০,০০০", IDC_KOTHAY_PRESET_2);
+            KOTHAY_PRESET3_HWND = mk_preset(284, "১,০০,০০,০০০", IDC_KOTHAY_PRESET_3);
+            KOTHAY_PRESET4_HWND = mk_preset(416, "১২,৩৪,৫৬৭.৭৫", IDC_KOTHAY_PRESET_4);
+
+            let k_bn_lbl = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide("বাংলায় কথায় (Official Bangla Words — চেক ও সরকারি নথির উপযোগী):").as_ptr(),
+                WS_CHILD,
+                20,
+                246,
+                600,
+                22,
+                hwnd,
+                IDC_KOTHAY_BN_LBL,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_bn_lbl, WM_SETFONT, FONT_LABEL_BOLD as WPARAM, 1);
+            KOTHAY_BN_LBL_HWND = k_bn_lbl;
+
+            let k_bn_copy = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("📋 বাংলা কপি").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                670,
+                242,
+                134,
+                28,
+                hwnd,
+                IDC_KOTHAY_BN_COPY,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_bn_copy, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            KOTHAY_BN_COPY_HWND = k_bn_copy;
+
+            let k_bn_out = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                edit_cls.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VSCROLL | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                20,
+                274,
+                784,
+                96,
+                hwnd,
+                IDC_KOTHAY_BN_OUT,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_bn_out, WM_SETFONT, FONT_TEXT_BOX as WPARAM, 1);
+            KOTHAY_BN_OUT_HWND = k_bn_out;
+
+            let k_en_lbl = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide("ইংরেজিতে কথায় (Formal English Cheque / Legal Words):").as_ptr(),
+                WS_CHILD,
+                20,
+                386,
+                600,
+                22,
+                hwnd,
+                IDC_KOTHAY_EN_LBL,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_en_lbl, WM_SETFONT, FONT_LABEL_BOLD as WPARAM, 1);
+            KOTHAY_EN_LBL_HWND = k_en_lbl;
+
+            let k_en_copy = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("📋 English Copy").as_ptr(),
+                WS_CHILD | BS_PUSHBUTTON,
+                670,
+                382,
+                134,
+                28,
+                hwnd,
+                IDC_KOTHAY_EN_COPY,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_en_copy, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            KOTHAY_EN_COPY_HWND = k_en_copy;
+
+            let k_en_out = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                edit_cls.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VSCROLL | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                20,
+                414,
+                784,
+                96,
+                hwnd,
+                IDC_KOTHAY_EN_OUT,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_en_out, WM_SETFONT, FONT_TEXT_BOX as WPARAM, 1);
+            KOTHAY_EN_OUT_HWND = k_en_out;
+
+            let cfg_snap = AppConfig::load();
+            let k_hint_txt = format!(
+                "💡 শর্টকাট টিপস: যেকোনো অ্যাপে (Word, Excel, Browser) সংখ্যা লিখে '{}' চেপে Enter দিন (যেমন: 1250{} + Enter), অথবা সংখ্যা সিলেক্ট করে {} চাপুন!",
+                cfg_snap.kothay_inline_trigger, cfg_snap.kothay_inline_trigger, cfg_snap.hotkey_kothay_inline
+            );
+            let k_hint = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                to_wide(&k_hint_txt).as_ptr(),
+                WS_CHILD,
+                20,
+                528,
+                784,
+                56,
+                hwnd,
+                IDC_KOTHAY_HINT_LBL,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(k_hint, WM_SETFONT, FONT_REGULAR as WPARAM, 1);
+            KOTHAY_HINT_LBL_HWND = k_hint;
+            update_kothay_preview();
+
+            // -------------------------------------------------------------
             // BOTTOM STATUS BAR
             // -------------------------------------------------------------
             let status_text = to_wide(
@@ -751,13 +1082,48 @@ unsafe extern "system" fn converter_wnd_proc(
             0
         }
 
+        WM_BATCH_PROGRESS => {
+            let msg = BATCH_STATUS_MSG
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            if !msg.is_empty() {
+                SetWindowTextW(STATUS_HWND, to_wide(&msg).as_ptr());
+                SetWindowTextW(DOC_RESULT_LBL_HWND, to_wide(&msg).as_ptr());
+            }
+            0
+        }
+
+        WM_BATCH_DONE => {
+            let msg = BATCH_STATUS_MSG
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            SetWindowTextW(DOC_RESULT_LBL_HWND, to_wide(&msg).as_ptr());
+            SetWindowTextW(
+                STATUS_HWND,
+                to_wide("ব্যাচ রূপান্তর সম্পন্ন হয়েছে!").as_ptr(),
+            );
+            EnableWindow(DOC_CONVERT_BTN_HWND, 1);
+            if LAST_CONVERTED_OUTPUT
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false)
+            {
+                EnableWindow(DOC_OPEN_FOLDER_HWND, 1);
+                EnableWindow(DOC_OPEN_FILE_HWND, 1);
+            }
+            0
+        }
+
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let th = WinTheme::current();
 
-            let color_green = rgb(6, 106, 74);
-            let color_red = rgb(224, 47, 45);
-            let color_parchment = rgb(251, 243, 220);
+            let color_green = th.header_bg;
+            let color_red = th.accent_red;
+            let color_parchment = th.bg;
             let color_gold = rgb(245, 197, 24);
 
             let mut client_rc: RECT = std::mem::zeroed();
@@ -834,7 +1200,7 @@ unsafe extern "system" fn converter_wnd_proc(
 
             SetTextColor(mem_dc, color_gold);
             SelectObject(mem_dc, FONT_SUBTITLE);
-            let sub_txt = to_wide("দ্বিমুখী রূপান্তর: ইউনিকোড ⇄ বিজয় ANSI | ডকু রূপান্তর: DOCX • DOC • PDF • TXT (১০০% নিখুঁত লেআউট)");
+            let sub_txt = to_wide("ইউনিকোড ⇄ বিজয় ANSI • ব্যাচ ডকুমেন্ট (DOCX/DOC/PDF/TXT) • কথায় রূপান্তর (Number to Words)");
             let mut sub_rc = RECT {
                 left: 80,
                 top: 38,
@@ -850,7 +1216,7 @@ unsafe extern "system" fn converter_wnd_proc(
             );
 
             // 4. Subtle line separator above status bar
-            let line_pen = CreatePen(PS_SOLID, 1, rgb(200, 220, 210));
+            let line_pen = CreatePen(PS_SOLID, 1, th.border);
             let old_lp = SelectObject(mem_dc, line_pen);
             MoveToEx(mem_dc, 20, 634, std::ptr::null_mut());
             LineTo(mem_dc, w - 20, 634);
@@ -868,16 +1234,18 @@ unsafe extern "system" fn converter_wnd_proc(
         }
 
         WM_CTLCOLORSTATIC => {
+            let th = WinTheme::current();
             let hdc_ctl = wparam as HDC;
             SetBkMode(hdc_ctl, 1); // TRANSPARENT
-            SetTextColor(hdc_ctl, rgb(6, 106, 74));
+            SetTextColor(hdc_ctl, if th.is_dark { th.text } else { rgb(6, 106, 74) });
             BRUSH_BG as LRESULT
         }
 
         WM_CTLCOLOREDIT => {
+            let th = WinTheme::current();
             let hdc_ctl = wparam as HDC;
-            SetBkColor(hdc_ctl, rgb(255, 255, 255));
-            SetTextColor(hdc_ctl, rgb(17, 24, 39));
+            SetBkColor(hdc_ctl, th.surface);
+            SetTextColor(hdc_ctl, th.text);
             BRUSH_WHITE as LRESULT
         }
 
@@ -885,6 +1253,7 @@ unsafe extern "system" fn converter_wnd_proc(
 
         WM_COMMAND => {
             let id = wparam & 0xFFFF;
+            let code = (wparam >> 16) & 0xFFFF;
             match id {
                 IDC_TAB_TEXT => {
                     switch_tab(0);
@@ -894,6 +1263,60 @@ unsafe extern "system" fn converter_wnd_proc(
                 IDC_TAB_DOC => {
                     switch_tab(1);
                     InvalidateRect(hwnd, std::ptr::null(), 1);
+                }
+
+                IDC_TAB_KOTHAY => {
+                    switch_tab(2);
+                    update_kothay_preview();
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
+                }
+
+                IDC_KOTHAY_INPUT => {
+                    if code == EN_CHANGE {
+                        update_kothay_preview();
+                    }
+                }
+
+                IDC_KOTHAY_BTN_CONV => {
+                    update_kothay_preview();
+                }
+
+                IDC_KOTHAY_PRESET_1 => {
+                    set_edit_text(KOTHAY_INPUT_HWND, "1000");
+                    update_kothay_preview();
+                }
+
+                IDC_KOTHAY_PRESET_2 => {
+                    set_edit_text(KOTHAY_INPUT_HWND, "50000");
+                    update_kothay_preview();
+                }
+
+                IDC_KOTHAY_PRESET_3 => {
+                    set_edit_text(KOTHAY_INPUT_HWND, "10000000");
+                    update_kothay_preview();
+                }
+
+                IDC_KOTHAY_PRESET_4 => {
+                    set_edit_text(KOTHAY_INPUT_HWND, "1234567.75");
+                    update_kothay_preview();
+                }
+
+                IDC_KOTHAY_BN_COPY => {
+                    let txt = get_edit_text(KOTHAY_BN_OUT_HWND);
+                    let _ = write_clipboard_text(hwnd, &txt);
+                    SetWindowTextW(
+                        STATUS_HWND,
+                        to_wide("বাংলা কথায় রূপান্তর ক্লিপবোর্ডে কপি হয়েছে।").as_ptr(),
+                    );
+                }
+
+                IDC_KOTHAY_EN_COPY => {
+                    let txt = get_edit_text(KOTHAY_EN_OUT_HWND);
+                    let _ = write_clipboard_text(hwnd, &txt);
+                    SetWindowTextW(
+                        STATUS_HWND,
+                        to_wide("English words copied to clipboard.").as_ptr(),
+                    );
                 }
 
                 IDC_BTN_U2A => {
@@ -952,6 +1375,9 @@ unsafe extern "system" fn converter_wnd_proc(
 
                 IDC_DOC_SRC_BTN => {
                     if let Some(path) = prompt_open_document(hwnd) {
+                        if let Ok(mut q) = BATCH_QUEUE.lock() {
+                            q.clear();
+                        }
                         set_edit_text(DOC_SRC_EDIT_HWND, &path.to_string_lossy());
 
                         let fmt = DocumentFormat::from_path(&path);
@@ -977,22 +1403,149 @@ unsafe extern "system" fn converter_wnd_proc(
                     }
                 }
 
+                IDC_DOC_BATCH_FILES_BTN => {
+                    let files = prompt_open_multi_documents(hwnd);
+                    if !files.is_empty() {
+                        let count = files.len();
+                        let summary = format!("[ব্যাচ: {} টি ফাইল নির্বাচিত]", count);
+                        set_edit_text(DOC_SRC_EDIT_HWND, &summary);
+                        if let Some(parent) = files[0].parent() {
+                            set_edit_text(DOC_OUT_EDIT_HWND, &parent.to_string_lossy());
+                        }
+                        if let Ok(mut q) = BATCH_QUEUE.lock() {
+                            *q = files;
+                        }
+                        let badge = format!("ব্যাচ কিউ: {} টি ফাইল প্রস্তুত (DOCX/DOC/PDF/TXT)", count);
+                        SetWindowTextW(DOC_FORMAT_BADGE_HWND, to_wide(&badge).as_ptr());
+                        SetWindowTextW(STATUS_HWND, to_wide(&badge).as_ptr());
+                    }
+                }
+
+                IDC_DOC_BATCH_FOLDER_BTN => {
+                    if let Some(folder) = prompt_select_folder(hwnd) {
+                        let files = discover_convertible_files(&folder, false);
+                        let count = files.len();
+                        if count == 0 {
+                            SetWindowTextW(
+                                DOC_FORMAT_BADGE_HWND,
+                                to_wide("নির্বাচিত ফোল্ডারে রূপান্তরযোগ্য (.docx/.doc/.pdf/.txt) ফাইল পাওয়া যায়নি।").as_ptr(),
+                            );
+                        } else {
+                            set_edit_text(DOC_SRC_EDIT_HWND, &folder.to_string_lossy());
+                            let out_folder = folder.join("Bornomala_Converted");
+                            set_edit_text(DOC_OUT_EDIT_HWND, &out_folder.to_string_lossy());
+                            if let Ok(mut q) = BATCH_QUEUE.lock() {
+                                *q = files;
+                            }
+                            let badge = format!("ফোল্ডার ব্যাচ: {} টি ফাইল পাওয়া গেছে", count);
+                            SetWindowTextW(DOC_FORMAT_BADGE_HWND, to_wide(&badge).as_ptr());
+                            SetWindowTextW(STATUS_HWND, to_wide(&badge).as_ptr());
+                        }
+                    }
+                }
+
                 IDC_DOC_OUT_BTN => {
-                    let curr_src = get_edit_text(DOC_SRC_EDIT_HWND);
-                    let filter_ext = Path::new(&curr_src)
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("docx");
-                    if let Some(path) = prompt_save_document(hwnd, filter_ext) {
-                        set_edit_text(DOC_OUT_EDIT_HWND, &path.to_string_lossy());
+                    let queue_nonempty = BATCH_QUEUE.lock().map(|q| !q.is_empty()).unwrap_or(false);
+                    if queue_nonempty {
+                        if let Some(dir) = prompt_select_folder(hwnd) {
+                            set_edit_text(DOC_OUT_EDIT_HWND, &dir.to_string_lossy());
+                        }
+                    } else {
+                        let curr_src = get_edit_text(DOC_SRC_EDIT_HWND);
+                        let filter_ext = Path::new(&curr_src)
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("docx");
+                        if let Some(path) = prompt_save_document(hwnd, filter_ext) {
+                            set_edit_text(DOC_OUT_EDIT_HWND, &path.to_string_lossy());
+                        }
                     }
                 }
 
                 IDC_DOC_CONVERT_BTN => {
+                    if BATCH_RUNNING.load(Ordering::SeqCst) {
+                        return 0;
+                    }
+                    let is_a2u = SendMessageW(DOC_RADIO_A2U_HWND, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    let direction = if is_a2u {
+                        ConversionDirection::AnsiToUnicode
+                    } else {
+                        ConversionDirection::UnicodeToAnsi
+                    };
+
+                    let queued_files = BATCH_QUEUE.lock().map(|q| q.clone()).unwrap_or_default();
+                    if !queued_files.is_empty() {
+                        let out_dir_str = get_edit_text(DOC_OUT_EDIT_HWND);
+                        let out_dir_opt = if out_dir_str.trim().is_empty() {
+                            None
+                        } else {
+                            Some(PathBuf::from(out_dir_str.trim()))
+                        };
+                        BATCH_RUNNING.store(true, Ordering::SeqCst);
+                        EnableWindow(DOC_CONVERT_BTN_HWND, 0);
+                        SetWindowTextW(
+                            DOC_RESULT_LBL_HWND,
+                            to_wide("ব্যাচ রূপান্তর শুরু হচ্ছে...").as_ptr(),
+                        );
+
+                        std::thread::spawn(move || {
+                            let results = convert_batch(
+                                &queued_files,
+                                out_dir_opt.as_deref(),
+                                direction,
+                                |done, total, p| {
+                                    let fname = p.file_name().unwrap_or_default().to_string_lossy();
+                                    let s = format!(
+                                        "প্রক্রিয়াধীন: {}/{} — {}",
+                                        done, total, fname
+                                    );
+                                    if let Ok(mut g) = BATCH_STATUS_MSG.lock() {
+                                        *g = s;
+                                    }
+                                    if CONVERTER_HWND != 0 {
+                                        PostMessageW(CONVERTER_HWND, WM_BATCH_PROGRESS, 0, 0);
+                                    }
+                                },
+                            );
+
+                            let mut ok_count = 0usize;
+                            let mut err_count = 0usize;
+                            let mut first_out: Option<PathBuf> = None;
+                            for (_src, res) in &results {
+                                match res {
+                                    Ok(rep) => {
+                                        ok_count += 1;
+                                        if first_out.is_none() {
+                                            first_out = Some(rep.output_path.clone());
+                                        }
+                                    }
+                                    Err(_) => err_count += 1,
+                                }
+                            }
+                            if let Some(p) = first_out {
+                                if let Ok(mut g) = LAST_CONVERTED_OUTPUT.lock() {
+                                    *g = Some(p);
+                                }
+                            }
+                            let summary = format!(
+                                "✓ ব্যাচ রূপান্তর সম্পন্ন! সফল: {} টি | ব্যর্থ: {} টি\nফলাফল গন্তব্য ফোল্ডারে সংরক্ষিত হয়েছে।",
+                                ok_count, err_count
+                            );
+                            if let Ok(mut g) = BATCH_STATUS_MSG.lock() {
+                                *g = summary;
+                            }
+                            BATCH_RUNNING.store(false, Ordering::SeqCst);
+                            if CONVERTER_HWND != 0 {
+                                PostMessageW(CONVERTER_HWND, WM_BATCH_DONE, 0, 0);
+                            }
+                        });
+                        return 0;
+                    }
+
                     let src_str = get_edit_text(DOC_SRC_EDIT_HWND);
                     let src_path = PathBuf::from(src_str.trim());
                     if !src_path.exists() {
-                        let msg = "অনুগ্রহ করে প্রথমে রূপান্তরের জন্য একটি বৈধ ফাইল (.docx, .pdf, .txt) নির্বাচন করুন।";
+                        let msg = "অনুগ্রহ করে প্রথমে রূপান্তরের জন্য ফাইল (.docx, .pdf, .txt) বা ফোল্ডার নির্বাচন করুন।";
                         SetWindowTextW(DOC_RESULT_LBL_HWND, to_wide(msg).as_ptr());
                         SetWindowTextW(STATUS_HWND, to_wide("ত্রুটি: উৎস ফাইল পাওয়া যায়নি।").as_ptr());
                         return 0;
@@ -1005,13 +1558,6 @@ unsafe extern "system" fn converter_wnd_proc(
                         Some(PathBuf::from(out_str.trim()))
                     };
 
-                    let is_a2u = SendMessageW(DOC_RADIO_A2U_HWND, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                    let direction = if is_a2u {
-                        ConversionDirection::AnsiToUnicode
-                    } else {
-                        ConversionDirection::UnicodeToAnsi
-                    };
-
                     SetWindowTextW(
                         STATUS_HWND,
                         to_wide("নথি রূপান্তর প্রক্রিয়াধীন, অনুগ্রহ করে অপেক্ষা করুন...").as_ptr(),
@@ -1019,7 +1565,9 @@ unsafe extern "system" fn converter_wnd_proc(
 
                     match convert_file(&src_path, out_path.as_deref(), direction) {
                         Ok(rep) => {
-                            LAST_CONVERTED_OUTPUT = Some(rep.output_path.clone());
+                            if let Ok(mut g) = LAST_CONVERTED_OUTPUT.lock() {
+                                *g = Some(rep.output_path.clone());
+                            }
                             let result_text = format!(
                                 "✓ সফলভাবে রূপান্তর সম্পন্ন হয়েছে!\nফাইল: {}\nউপাদান: {} টি | রূপান্তর: {} টি অক্ষর | সময়: {} ms\nলেআউট, টেবিল, ফন্ট সাইজ ও মার্জিন ১০০% অক্ষত রয়েছে।",
                                 rep.output_path.file_name().unwrap_or_default().to_string_lossy(),
@@ -1044,7 +1592,8 @@ unsafe extern "system" fn converter_wnd_proc(
                 }
 
                 IDC_DOC_OPEN_FOLDER => {
-                    if let Some(ref out_path) = LAST_CONVERTED_OUTPUT {
+                    let out_opt = LAST_CONVERTED_OUTPUT.lock().ok().and_then(|g| g.clone());
+                    if let Some(out_path) = out_opt {
                         if let Some(parent) = out_path.parent() {
                             let parent_str = parent.to_string_lossy();
                             ShellExecuteW(
@@ -1060,7 +1609,8 @@ unsafe extern "system" fn converter_wnd_proc(
                 }
 
                 IDC_DOC_OPEN_FILE => {
-                    if let Some(ref out_path) = LAST_CONVERTED_OUTPUT {
+                    let out_opt = LAST_CONVERTED_OUTPUT.lock().ok().and_then(|g| g.clone());
+                    if let Some(out_path) = out_opt {
                         let path_str = out_path.to_string_lossy();
                         ShellExecuteW(
                             0,
@@ -1099,11 +1649,42 @@ unsafe extern "system" fn converter_wnd_proc(
     }
 }
 
+unsafe fn update_kothay_preview() {
+    if KOTHAY_INPUT_HWND == 0 {
+        return;
+    }
+    let raw = get_edit_text(KOTHAY_INPUT_HWND);
+    if raw.trim().is_empty() {
+        set_edit_text(KOTHAY_BN_OUT_HWND, "");
+        set_edit_text(KOTHAY_EN_OUT_HWND, "");
+        return;
+    }
+    if let Some(amount) = parse_numeric_amount(&raw) {
+        let bn = amount_to_bangla_words(amount);
+        let en = amount_to_english_words(amount);
+        set_edit_text(KOTHAY_BN_OUT_HWND, &bn);
+        set_edit_text(KOTHAY_EN_OUT_HWND, &en);
+        if STATUS_HWND != 0 && CURRENT_TAB == 2 {
+            SetWindowTextW(
+                STATUS_HWND,
+                to_wide("কথায় রূপান্তর সফলভাবে আপডেট হয়েছে।").as_ptr(),
+            );
+        }
+    } else {
+        set_edit_text(
+            KOTHAY_BN_OUT_HWND,
+            "দয়া করে একটি বৈধ সংখ্যা লিখুন (যেমন: 1250.50 বা ১২৫০.৫০)",
+        );
+        set_edit_text(KOTHAY_EN_OUT_HWND, "Please enter a valid numeric amount.");
+    }
+}
+
 unsafe fn switch_tab(tab: usize) {
     CURRENT_TAB = tab;
 
     let show_text = if tab == 0 { SW_SHOW } else { SW_HIDE };
     let show_doc = if tab == 1 { SW_SHOW } else { SW_HIDE };
+    let show_kothay = if tab == 2 { SW_SHOW } else { SW_HIDE };
 
     // Text controls
     ShowWindow(LBL_U_HWND, show_text);
@@ -1116,10 +1697,12 @@ unsafe fn switch_tab(tab: usize) {
     ShowWindow(BTN_COPY_A_HWND, show_text);
     ShowWindow(EDIT_A_HWND, show_text);
 
-    // Doc controls
+    // Doc & Batch controls
     ShowWindow(DOC_SRC_LBL_HWND, show_doc);
     ShowWindow(DOC_SRC_EDIT_HWND, show_doc);
     ShowWindow(DOC_SRC_BTN_HWND, show_doc);
+    ShowWindow(DOC_BATCH_FILES_BTN_HWND, show_doc);
+    ShowWindow(DOC_BATCH_FOLDER_BTN_HWND, show_doc);
     ShowWindow(DOC_FORMAT_BADGE_HWND, show_doc);
     ShowWindow(DOC_DIR_LBL_HWND, show_doc);
     ShowWindow(DOC_RADIO_A2U_HWND, show_doc);
@@ -1131,6 +1714,100 @@ unsafe fn switch_tab(tab: usize) {
     ShowWindow(DOC_RESULT_LBL_HWND, show_doc);
     ShowWindow(DOC_OPEN_FOLDER_HWND, show_doc);
     ShowWindow(DOC_OPEN_FILE_HWND, show_doc);
+
+    // Number to Words controls
+    ShowWindow(KOTHAY_IN_LBL_HWND, show_kothay);
+    ShowWindow(KOTHAY_INPUT_HWND, show_kothay);
+    ShowWindow(KOTHAY_BTN_CONV_HWND, show_kothay);
+    ShowWindow(KOTHAY_PRESET1_HWND, show_kothay);
+    ShowWindow(KOTHAY_PRESET2_HWND, show_kothay);
+    ShowWindow(KOTHAY_PRESET3_HWND, show_kothay);
+    ShowWindow(KOTHAY_PRESET4_HWND, show_kothay);
+    ShowWindow(KOTHAY_BN_LBL_HWND, show_kothay);
+    ShowWindow(KOTHAY_BN_OUT_HWND, show_kothay);
+    ShowWindow(KOTHAY_BN_COPY_HWND, show_kothay);
+    ShowWindow(KOTHAY_EN_LBL_HWND, show_kothay);
+    ShowWindow(KOTHAY_EN_OUT_HWND, show_kothay);
+    ShowWindow(KOTHAY_EN_COPY_HWND, show_kothay);
+    ShowWindow(KOTHAY_HINT_LBL_HWND, show_kothay);
+}
+
+unsafe fn prompt_open_multi_documents(owner: HWND) -> Vec<PathBuf> {
+    let mut file_buf = vec![0u16; 32768];
+    let filter = to_wide_filter(&[
+        (
+            "সমর্থিত সকল নথি (*.docx, *.doc, *.pdf, *.txt)",
+            "*.docx;*.doc;*.pdf;*.txt",
+        ),
+        ("Microsoft Word নথি (*.docx)", "*.docx"),
+        ("Word ৯৭-২০০৩ নথি (*.doc)", "*.doc"),
+        ("PDF দলিল (*.pdf)", "*.pdf"),
+        ("টেক্সট ফাইল (*.txt)", "*.txt"),
+    ]);
+    let title = to_wide("ব্যাচ রূপান্তরের জন্য একাধিক ফাইল নির্বাচন করুন");
+
+    let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.lpstrFile = file_buf.as_mut_ptr();
+    ofn.nMaxFile = file_buf.len() as u32;
+    ofn.lpstrTitle = title.as_ptr();
+    ofn.Flags = OFN_FILEMUSTEXIST
+        | OFN_PATHMUSTEXIST
+        | OFN_NOCHANGEDIR
+        | OFN_ALLOWMULTISELECT
+        | OFN_EXPLORER;
+
+    if GetOpenFileNameW(&mut ofn) == 0 {
+        return Vec::new();
+    }
+
+    // Explorer multi-select format: `dir\0file1\0file2\0\0`, or `fullpath\0\0` if 1 file
+    let mut parts: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    while start < file_buf.len() {
+        let len = file_buf[start..]
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(0);
+        if len == 0 {
+            break;
+        }
+        parts.push(String::from_utf16_lossy(&file_buf[start..start + len]));
+        start += len + 1;
+    }
+
+    if parts.len() <= 1 {
+        parts.into_iter().map(PathBuf::from).collect()
+    } else {
+        let dir = PathBuf::from(&parts[0]);
+        parts[1..].iter().map(|f| dir.join(f)).collect()
+    }
+}
+
+unsafe fn prompt_select_folder(owner: HWND) -> Option<PathBuf> {
+    let mut disp_buf = [0u16; 512];
+    let title = to_wide("ফোল্ডার নির্বাচন করুন");
+    let mut bi: BROWSEINFOW = std::mem::zeroed();
+    bi.hwndOwner = owner;
+    bi.pszDisplayName = disp_buf.as_mut_ptr();
+    bi.lpszTitle = title.as_ptr();
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+
+    let pidl = SHBrowseForFolderW(&mut bi);
+    if pidl.is_null() {
+        return None;
+    }
+    let mut path_buf = [0u16; 1024];
+    let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr()) != 0;
+    CoTaskMemFree(pidl);
+    if ok {
+        let len = path_buf.iter().position(|&c| c == 0).unwrap_or(path_buf.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&path_buf[..len])))
+    } else {
+        None
+    }
 }
 
 unsafe fn prompt_open_document(owner: HWND) -> Option<PathBuf> {

@@ -1,12 +1,19 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BeyondAvroConfig {
     /// Enable context-aware suggestion ranking based on previous word
     pub enable_context_ranking: bool,
     /// Enable custom user abbreviations / snippets
     pub enable_abbreviations: bool,
+    /// Enable smart misspelling / phonetic alias suggestions
+    #[serde(default = "default_true")]
+    pub enable_aliases: bool,
     /// User custom phonetic replacements (checked before default rules)
     pub custom_rules: HashMap<String, String>,
     /// User custom abbreviations (e.g. "bd" -> "বাংলাদেশ")
@@ -24,9 +31,130 @@ impl Default for BeyondAvroConfig {
         Self {
             enable_context_ranking: true,
             enable_abbreviations: true,
+            enable_aliases: true,
             custom_rules: HashMap::new(),
             abbreviations,
         }
+    }
+}
+
+/// Curated phonetic aliases & common Roman misspelling normalizations.
+const COMMON_ALIAS_TABLE: &[(&str, &[&str])] = &[
+    ("gyan", &["জ্ঞান"]),
+    ("ggan", &["জ্ঞান"]),
+    ("biggyan", &["বিজ্ঞান"]),
+    ("biggan", &["বিজ্ঞান"]),
+    ("vigyan", &["বিজ্ঞান"]),
+    ("oggyan", &["অজ্ঞান"]),
+    ("bhalo", &["ভালো", "ভাল"]),
+    ("valo", &["ভালো", "ভাল"]),
+    ("bangladesh", &["বাংলাদেশ"]),
+    ("bangla", &["বাংলা"]),
+    ("dhonnobad", &["ধন্যবাদ"]),
+    ("dhonyobad", &["ধন্যবাদ"]),
+    ("dhonnobaad", &["ধন্যবাদ"]),
+    ("kotha", &["কথা"]),
+    ("shuddho", &["শুদ্ধ"]),
+    ("suddho", &["শুদ্ধ"]),
+    ("proshno", &["প্রশ্ন"]),
+    ("prosno", &["প্রশ্ন"]),
+    ("protidin", &["প্রতিদিন"]),
+    ("sokol", &["সকল"]),
+    ("shokol", &["সকল"]),
+    ("manush", &["মানুষ"]),
+    ("manus", &["মানুষ"]),
+    ("shomoy", &["সময়", "সময়"]),
+    ("somoy", &["সময়", "সময়"]),
+    ("shomoi", &["সময়", "সময়"]),
+    ("biswas", &["বিশ্বাস"]),
+    ("bishwas", &["বিশ্বাস"]),
+    ("sotto", &["সত্য"]),
+    ("shotto", &["সত্য"]),
+    ("onurodh", &["অনুরোধ"]),
+    ("shuvechcha", &["শুভেচ্ছা"]),
+    ("shubhechha", &["শুভেচ্ছা"]),
+    ("suvechcha", &["শুভেচ্ছা"]),
+    ("oboshsho", &["অবশ্য"]),
+    ("obossho", &["অবশ্য"]),
+    ("swadhinota", &["স্বাধীনতা"]),
+    ("shadhinota", &["স্বাধীনতা"]),
+    ("bornomala", &["বর্ণমালা"]),
+    ("borno", &["বর্ণ"]),
+    ("porikkha", &["পরীক্ষা"]),
+    ("shikkha", &["শিক্ষা"]),
+    ("shikkhok", &["শিক্ষক"]),
+    ("kormokorta", &["কর্মকর্তা"]),
+    ("proyojon", &["প্রয়োজন"]),
+    ("projonmo", &["প্রজন্ম"]),
+    ("shongbad", &["সংবাদ"]),
+    ("songbad", &["সংবাদ"]),
+    ("shompadok", &["সম্পাদক"]),
+    ("chithi", &["চিঠি"]),
+    ("ofis", &["অফিস"]),
+    ("office", &["অফিস"]),
+];
+
+impl BeyondAvroConfig {
+    /// Returns exact custom-rule or curated phonetic alias matches for `input`.
+    pub fn alias_matches(&self, input: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(custom) = self.custom_rules.get(input) {
+            out.push(custom.clone());
+        }
+        let lower = input.to_ascii_lowercase();
+        if let Some(custom) = self.custom_rules.get(&lower) {
+            if !out.contains(custom) {
+                out.push(custom.clone());
+            }
+        }
+        if !self.enable_aliases {
+            return out;
+        }
+        for (key, words) in COMMON_ALIAS_TABLE {
+            if *key == lower {
+                for &w in *words {
+                    let s = w.to_string();
+                    if !out.contains(&s) {
+                        out.push(s);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Generates common Roman misspelling normalizations to probe the FST dictionary
+    /// when a user enters non-standard spelling (e.g., `bh` <-> `v`, `sh` -> `s`).
+    pub fn roman_fallback_queries(&self, input: &str) -> Vec<String> {
+        if !self.enable_aliases || input.len() < 3 {
+            return Vec::new();
+        }
+        let lower = input.to_ascii_lowercase();
+        let mut variants = Vec::new();
+        let mut push_variant = |v: String| {
+            if v != lower && !variants.contains(&v) {
+                variants.push(v);
+            }
+        };
+
+        if lower.contains("v") {
+            push_variant(lower.replace('v', "bh"));
+        }
+        if lower.contains("bh") {
+            push_variant(lower.replace("bh", "v"));
+        }
+        if lower.contains("oo") {
+            push_variant(lower.replace("oo", "u"));
+        }
+        if lower.contains("ee") {
+            push_variant(lower.replace("ee", "i"));
+        }
+        if lower.starts_with("sh") {
+            push_variant(format!("s{}", &lower[2..]));
+        } else if lower.starts_with('s') && !lower.starts_with("sh") {
+            push_variant(format!("sh{}", &lower[1..]));
+        }
+        variants
     }
 }
 

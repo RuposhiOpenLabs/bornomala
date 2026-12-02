@@ -1,5 +1,7 @@
 use crate::host_adapter::HostAdapter;
-use bornomala_engine::{BornomalaEngine, EngineAction, InputScheme, KeyEvent, TextEdit};
+use bornomala_engine::{
+    config::AppConfig, BornomalaEngine, EngineAction, InputScheme, KeyEvent, TextEdit,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Watchdog threshold: after 5 consecutive unhandled engine errors in a host,
@@ -37,6 +39,48 @@ impl BornomalaTextService {
 
     pub fn is_watchdog_tripped(&self) -> bool {
         self.is_disabled_by_watchdog
+    }
+
+    /// Synchronize layout, digit mode, backspace mode, aliases, snippets, and active scheme
+    /// from persisted `AppConfig`.
+    pub fn sync_from_config(&mut self, cfg: &AppConfig) {
+        if let Some(scheme) = bornomala_engine::conveniences::app_profile::AppProfileManager::parse_scheme(&cfg.default_mode) {
+            self.engine.set_scheme(scheme);
+        }
+        self.engine.apply_config(cfg);
+    }
+
+    /// Non-mutating check for `ITfKeyEventSink::OnTestKeyDown`.
+    pub fn should_eat_key(&self, event: &KeyEvent) -> bool {
+        if self.is_disabled_by_watchdog {
+            return false;
+        }
+        self.engine.should_consume_key_preview(event)
+    }
+
+    /// Clear layout/chaining buffers when navigation/cursor-movement keys are passed through.
+    pub fn notify_host_navigation(&mut self) {
+        self.engine.notify_host_navigation();
+    }
+
+    /// Clear any active phonetic or chaining composition (e.g. focus loss or TSF termination).
+    pub fn interrupt_composition(&mut self) {
+        self.engine.interrupt_composition();
+    }
+
+    /// Current phonetic roman buffer length check.
+    pub fn has_phonetic_composition(&self) -> bool {
+        !self.engine.phonetic_engine().roman_buffer().is_empty()
+    }
+
+    /// Process a key event and return the raw `EngineAction` for direct TSF composition/range edits.
+    pub fn process_key_raw(&mut self, event: KeyEvent) -> Option<EngineAction> {
+        if self.is_disabled_by_watchdog {
+            return None;
+        }
+        let action = self.engine.process_key(&event);
+        self.failure_counter.store(0, Ordering::Relaxed);
+        Some(action)
     }
 
     /// Process a physical key event and apply edits to the provided host adapter.

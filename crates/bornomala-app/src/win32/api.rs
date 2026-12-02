@@ -58,23 +58,45 @@ pub const WS_EX_NOACTIVATE: u32 = 0x08000000;
 pub const WS_EX_CLIENTEDGE: u32 = 0x00000200;
 pub const WS_EX_LAYERED: u32 = 0x00080000;
 
-// Edit & Button Control Styles
+// Edit, Button, ComboBox & ListBox Control Styles
 pub const ES_MULTILINE: u32 = 0x0004;
 pub const ES_AUTOVSCROLL: u32 = 0x0040;
 pub const ES_AUTOHSCROLL: u32 = 0x0080;
+pub const ES_READONLY: u32 = 0x0800;
 pub const ES_WANTRETURN: u32 = 0x1000;
+pub const WS_TABSTOP: u32 = 0x00010000;
 pub const BS_PUSHBUTTON: u32 = 0x0000;
 pub const BS_DEFPUSHBUTTON: u32 = 0x0001;
 pub const BS_AUTOCHECKBOX: u32 = 0x0003;
 pub const BS_AUTORADIOBUTTON: u32 = 0x0009;
+pub const CBS_DROPDOWNLIST: u32 = 0x0003;
+pub const LBS_NOTIFY: u32 = 0x0001;
+pub const LBS_NOINTEGRALHEIGHT: u32 = 0x0100;
 pub const BM_GETCHECK: u32 = 0x00F0;
 pub const BM_SETCHECK: u32 = 0x00F1;
+pub const CB_ADDSTRING: u32 = 0x0143;
+pub const CB_RESETCONTENT: u32 = 0x014B;
+pub const CB_GETCURSEL: u32 = 0x0147;
+pub const CB_SETCURSEL: u32 = 0x014E;
+pub const CBN_SELCHANGE: usize = 1;
+pub const LB_ADDSTRING: u32 = 0x0180;
+pub const LB_RESETCONTENT: u32 = 0x0184;
+pub const LB_GETCURSEL: u32 = 0x0188;
+pub const LB_SETCURSEL: u32 = 0x0186;
+pub const LBN_SELCHANGE: usize = 1;
+pub const LBN_DBLCLK: usize = 2;
+pub const EN_CHANGE: usize = 0x0300;
 pub const BST_UNCHECKED: isize = 0;
 pub const BST_CHECKED: isize = 1;
 
+pub const WM_CTLCOLORLISTBOX: u32 = 0x0134;
 pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
 pub const WM_CTLCOLOREDIT: u32 = 0x0133;
 pub const WM_CTLCOLORBTN: u32 = 0x0135;
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
+pub const WM_FONTCHANGE: u32 = 0x001D;
+pub const HWND_BROADCAST: HWND = 0xffff;
+pub const FR_PRIVATE: u32 = 0x10;
 
 // Window Messages
 pub const WM_NULL: u32 = 0x0000;
@@ -122,9 +144,15 @@ pub const WM_BORNOMALA_RESTORE_TOOLBAR: u32 = WM_USER + 201;
 pub const WM_BORNOMALA_OPEN_CONVERTER: u32 = WM_USER + 202;
 pub const WM_BORNOMALA_OPEN_SETTINGS: u32 = WM_USER + 203;
 pub const WM_BORNOMALA_OPEN_ABOUT: u32 = WM_USER + 204;
+pub const WM_BORNOMALA_OPEN_LAYOUT_VIEWER: u32 = WM_USER + 205;
+pub const WM_BORNOMALA_OPEN_CHANGELOG: u32 = WM_USER + 206;
+pub const WM_BORNOMALA_OPEN_SNIPPET_PICKER: u32 = WM_USER + 207;
+pub const WM_BORNOMALA_THEME_CHANGED: u32 = WM_USER + 208;
+pub const WM_BORNOMALA_CONFIG_RELOADED: u32 = WM_USER + 209;
 pub const WM_BORNOMALA_UPDATE_AVAILABLE: u32 = WM_USER + 301;
 pub const WM_BORNOMALA_TRIGGER_UPDATE_CHECK: u32 = WM_USER + 302;
 pub const WM_BORNOMALA_CANCEL_COMPOSITION: u32 = WM_USER + 303;
+pub const WM_BORNOMALA_SHOW_BALLOON: u32 = WM_USER + 304;
 
 pub const PS_SOLID: i32 = 0;
 pub const PS_NULL: i32 = 5;
@@ -184,6 +212,15 @@ pub const VK_MENU: u32 = 0x12; // Alt
 pub const VK_CAPITAL: u32 = 0x14;
 pub const VK_ESCAPE: u32 = 0x1B;
 pub const VK_SPACE: u32 = 0x20;
+pub const VK_PRIOR: u32 = 0x21;
+pub const VK_NEXT: u32 = 0x22;
+pub const VK_END: u32 = 0x23;
+pub const VK_HOME: u32 = 0x24;
+pub const VK_LEFT: u32 = 0x25;
+pub const VK_UP: u32 = 0x26;
+pub const VK_RIGHT: u32 = 0x27;
+pub const VK_DOWN: u32 = 0x28;
+pub const VK_DELETE: u32 = 0x2E;
 pub const VK_LWIN: u32 = 0x5B;
 pub const VK_RWIN: u32 = 0x5C;
 pub const VK_APPS: u32 = 0x5D;
@@ -687,6 +724,8 @@ extern "system" {
         bInitialOwner: BOOL,
         lpName: *const u16,
     ) -> usize;
+    pub fn OpenMutexW(dwDesiredAccess: u32, bInheritHandle: BOOL, lpName: *const u16) -> usize;
+    pub fn ReleaseMutex(hMutex: usize) -> BOOL;
     pub fn GetLastError() -> u32;
     pub fn CloseHandle(hObject: usize) -> BOOL;
 
@@ -704,6 +743,33 @@ extern "system" {
     pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut u32) -> u32;
     pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> usize;
     pub fn TerminateProcess(hProcess: usize, uExitCode: u32) -> BOOL;
+    pub fn IsWindow(hWnd: HWND) -> BOOL;
+    pub fn SHBrowseForFolderW(lpbi: *mut BROWSEINFOW) -> *mut c_void;
+    pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: LPWSTR) -> BOOL;
+    pub fn AddFontResourceW(lpFileName: *const u16) -> i32;
+    pub fn AddFontResourceExW(name: *const u16, fl: u32, res: *mut c_void) -> i32;
+    pub fn RemoveFontResourceExW(name: *const u16, fl: u32, res: *mut c_void) -> BOOL;
+}
+
+pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+pub const BIF_RETURNONLYFSDIRS: u32 = 0x00000001;
+pub const BIF_NEWDIALOGSTYLE: u32 = 0x00000040;
+
+#[repr(C)]
+pub struct BROWSEINFOW {
+    pub hwndOwner: HWND,
+    pub pidlRoot: *const c_void,
+    pub pszDisplayName: LPWSTR,
+    pub lpszTitle: LPCWSTR,
+    pub ulFlags: u32,
+    pub lpfn: *mut c_void,
+    pub lParam: LPARAM,
+    pub iImage: i32,
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    pub fn CoTaskMemFree(pv: *mut c_void);
 }
 
 // WinINet Constants
@@ -765,6 +831,8 @@ extern "system" {
 }
 
 // Common Dialogs (comdlg32)
+pub const OFN_ALLOWMULTISELECT: u32 = 0x00000200;
+pub const OFN_EXPLORER: u32 = 0x00080000;
 pub const OFN_OVERWRITEPROMPT: u32 = 0x00000002;
 pub const OFN_NOCHANGEDIR: u32 = 0x00000008;
 pub const OFN_PATHMUSTEXIST: u32 = 0x00000800;
@@ -809,4 +877,118 @@ pub fn to_wide(s: &str) -> Vec<u16> {
 
 pub fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+pub unsafe fn read_clipboard_text(owner: HWND) -> Option<String> {
+    if OpenClipboard(owner) == 0 {
+        return None;
+    }
+    let handle = GetClipboardData(CF_UNICODETEXT);
+    let result = if handle != 0 {
+        let ptr = GlobalLock(handle) as *const u16;
+        if !ptr.is_null() {
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 && len < 1_048_576 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let s = String::from_utf16_lossy(slice);
+            GlobalUnlock(handle);
+            Some(s)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    CloseClipboard();
+    result
+}
+
+pub unsafe fn write_clipboard_text(owner: HWND, text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let bytes = wide.len() * 2;
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if hmem == 0 {
+        return false;
+    }
+    let ptr = GlobalLock(hmem);
+    if ptr.is_null() {
+        GlobalFree(hmem);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr as *mut u8, bytes);
+    GlobalUnlock(hmem);
+
+    if OpenClipboard(owner) != 0 {
+        EmptyClipboard();
+        SetClipboardData(CF_UNICODETEXT, hmem);
+        CloseClipboard();
+        true
+    } else {
+        GlobalFree(hmem);
+        false
+    }
+}
+
+/// Resolves executable filename (e.g. `winword.exe`) for `hwnd` using dynamic `QueryFullProcessImageNameW`.
+pub unsafe fn get_hwnd_process_basename(hwnd: HWND) -> Option<String> {
+    if hwnd == 0 {
+        return None;
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 {
+        return None;
+    }
+    let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if hproc == 0 {
+        return None;
+    }
+    let mut name = None;
+    let k32 = to_wide("kernel32.dll");
+    let h_k32 = LoadLibraryW(k32.as_ptr());
+    if h_k32 != 0 {
+        let proc = GetProcAddress(h_k32, b"QueryFullProcessImageNameW\0".as_ptr());
+        if !proc.is_null() {
+            let query_fn: unsafe extern "system" fn(usize, u32, LPWSTR, *mut u32) -> BOOL =
+                std::mem::transmute(proc);
+            let mut buf = [0u16; 512];
+            let mut sz = buf.len() as u32;
+            if query_fn(hproc, 0, buf.as_mut_ptr(), &mut sz) != 0 && sz > 0 {
+                let full = String::from_utf16_lossy(&buf[..sz as usize]);
+                if let Some(base) = std::path::Path::new(&full)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                {
+                    name = Some(base.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    CloseHandle(hproc);
+    name
+}
+
+/// Computes primary caret / focus screen rectangle for popup positioning.
+pub unsafe fn get_caret_anchor_point() -> POINT {
+    let mut pt = POINT { x: 0, y: 0 };
+    let fg = GetForegroundWindow();
+    if fg != 0 {
+        let tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+        let mut gui: GUITHREADINFO = std::mem::zeroed();
+        gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(tid, &mut gui) != 0
+            && gui.hwndCaret != 0
+            && (gui.rcCaret.right > gui.rcCaret.left || gui.rcCaret.bottom > gui.rcCaret.top)
+        {
+            pt.x = gui.rcCaret.left;
+            pt.y = gui.rcCaret.bottom + 4;
+            ClientToScreen(gui.hwndCaret, &mut pt);
+            return pt;
+        }
+    }
+    GetCursorPos(&mut pt);
+    pt.y += 18;
+    pt
 }

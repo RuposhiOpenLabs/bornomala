@@ -4,7 +4,7 @@
 
 use super::api::*;
 use super::toolbar::{FloatingToolbar, CURRENT_SCHEME};
-use bornomala_engine::InputScheme;
+use bornomala_engine::{AppConfig, InputScheme, TextExpander};
 use std::sync::atomic::Ordering;
 
 pub const ID_TRAY_ICON: u32 = 1001;
@@ -22,6 +22,14 @@ const ID_MENU_ABOUT: usize = 2008;
 const ID_MENU_UPDATE: usize = 2010;
 const ID_MENU_SETTINGS: usize = 2011;
 const ID_MENU_EXIT: usize = 2009;
+const ID_MENU_BANG_DATE: usize = 2012;
+const ID_MENU_TOGGLE_DIGITS: usize = 2013;
+const ID_MENU_TOGGLE_ATOMIC_BS: usize = 2014;
+const ID_MENU_TOGGLE_PER_APP: usize = 2015;
+const ID_MENU_LAYOUT_VIEWER: usize = 2016;
+const ID_MENU_SNIPPET_PICKER: usize = 2017;
+const ID_MENU_CHANGELOG: usize = 2018;
+const ID_MENU_KOTHAY: usize = 2019;
 
 #[allow(dead_code)]
 pub struct SystemTray {
@@ -91,9 +99,15 @@ impl SystemTray {
     }
 
     pub fn notify_minimized(&mut self) {
-        let title = to_wide("বর্ণমালা (Bornomala)");
-        let info =
-            to_wide("টুলবার সিস্টেম ট্রে-তে মিনিমাইজ করা হয়েছে। পুনরায় দেখতে এখানে বা ট্রে আইকনে ক্লিক করুন।");
+        self.show_balloon(
+            "বর্ণমালা (Bornomala)",
+            "টুলবার সিস্টেম ট্রে-তে মিনিমাইজ করা হয়েছে। পুনরায় দেখতে এখানে বা ট্রে আইকনে ক্লিক করুন।",
+        );
+    }
+
+    pub fn show_balloon(&mut self, title_str: &str, body_str: &str) {
+        let title = to_wide(title_str);
+        let info = to_wide(body_str);
 
         for c in self.nid.szInfoTitle.iter_mut() {
             *c = 0;
@@ -151,14 +165,18 @@ impl SystemTray {
                         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                     };
 
-                    add_item(
-                        hmenu,
-                        ID_MENU_HEADER,
-                        "Bornomala (বর্ণমালা) v1.0.1",
-                        false,
-                        true,
+                    let header_lbl =
+                        format!("Bornomala (বর্ণমালা) v{}", env!("CARGO_PKG_VERSION"));
+                    add_item(hmenu, ID_MENU_HEADER, &header_lbl, false, true);
+
+                    let date_lbl = format!(
+                        "📅 আজকের তারিখ: {} (কপি করুন)",
+                        TextExpander::current_bangla_date_string()
                     );
+                    add_item(hmenu, ID_MENU_BANG_DATE, &date_lbl, false, false);
                     add_sep(hmenu);
+
+                    let cfg = AppConfig::load();
 
                     add_item(
                         hmenu,
@@ -192,6 +210,29 @@ impl SystemTray {
 
                     add_item(
                         hmenu,
+                        ID_MENU_TOGGLE_DIGITS,
+                        "বাংলা সংখ্যা (০–৯) ব্যবহার করুন",
+                        cfg.bangla_digits,
+                        false,
+                    );
+                    add_item(
+                        hmenu,
+                        ID_MENU_TOGGLE_ATOMIC_BS,
+                        "অ্যাটমিক ব্যাকস্পেস (পুরো যুক্তবর্ণ)",
+                        cfg.atomic_backspace,
+                        false,
+                    );
+                    add_item(
+                        hmenu,
+                        ID_MENU_TOGGLE_PER_APP,
+                        "অ্যাপ অনুযায়ী অটো-মোড (Per-App Switch)",
+                        cfg.per_app_mode_switching,
+                        false,
+                    );
+                    add_sep(hmenu);
+
+                    add_item(
+                        hmenu,
                         ID_MENU_TOOLBAR,
                         "📌 ফ্লোটিং বার দেখান/লুকান (Toggle Bar)",
                         false,
@@ -206,6 +247,27 @@ impl SystemTray {
                     );
                     add_item(
                         hmenu,
+                        ID_MENU_KOTHAY,
+                        "🔢 সংখ্যা থেকে কথায় রূপান্তর (Number to Words)...",
+                        false,
+                        false,
+                    );
+                    add_item(
+                        hmenu,
+                        ID_MENU_LAYOUT_VIEWER,
+                        "⌨ কীবোর্ড লেআউট ভিউয়ার (OSK)...",
+                        false,
+                        false,
+                    );
+                    add_item(
+                        hmenu,
+                        ID_MENU_SNIPPET_PICKER,
+                        "⚡ স্নিপেট ও তারিখ পিকার (Ctrl+;)...",
+                        false,
+                        false,
+                    );
+                    add_item(
+                        hmenu,
                         ID_MENU_SETTINGS,
                         "⚙ কনফিগারেশন ও সেটিংস (Settings)...",
                         false,
@@ -213,6 +275,13 @@ impl SystemTray {
                     );
                     add_sep(hmenu);
 
+                    add_item(
+                        hmenu,
+                        ID_MENU_CHANGELOG,
+                        "✨ নতুন পরিবর্তনসমূহ (What's New)",
+                        false,
+                        false,
+                    );
                     add_item(
                         hmenu,
                         ID_MENU_GITHUB,
@@ -281,6 +350,59 @@ impl SystemTray {
             }
             ID_MENU_CONVERTER => {
                 super::converter::ConverterWindow::open();
+            }
+            ID_MENU_KOTHAY => {
+                super::converter::ConverterWindow::open_kothay_tab();
+            }
+            ID_MENU_BANG_DATE => unsafe {
+                let date_str = TextExpander::current_bangla_date_string();
+                let main_h = super::get_main_hwnd();
+                if write_clipboard_text(main_h, &date_str) && main_h != 0 {
+                    let msg = format!("ক্লিপবোর্ডে কপি হয়েছে: {}", date_str);
+                    super::notify_tray_balloon("বাংলা তারিখ কপি সম্পন্ন", &msg);
+                }
+            },
+            ID_MENU_TOGGLE_DIGITS => {
+                let on = super::hook::KeyboardHook::toggle_bangla_digits();
+                super::notify_tray_balloon(
+                    "সংখ্যা পদ্ধতি পরিবর্তিত",
+                    if on {
+                        "এখন বাংলা সংখ্যা (০–৯) টাইপ হবে।"
+                    } else {
+                        "এখন ইংরেজি সংখ্যা (0–9) টাইপ হবে।"
+                    },
+                );
+            }
+            ID_MENU_TOGGLE_ATOMIC_BS => {
+                let on = super::hook::KeyboardHook::toggle_atomic_backspace();
+                super::notify_tray_balloon(
+                    "ব্যাকস্পেস মোড পরিবর্তিত",
+                    if on {
+                        "অ্যাটমিক ব্যাকস্পেস চালু করা হয়েছে।"
+                    } else {
+                        "কম্পোনেন্ট ব্যাকস্পেস চালু করা হয়েছে।"
+                    },
+                );
+            }
+            ID_MENU_TOGGLE_PER_APP => {
+                let on = super::hook::KeyboardHook::toggle_per_app_switching();
+                super::notify_tray_balloon(
+                    "অ্যাপ অনুযায়ী অটো-মোড",
+                    if on {
+                        "Per-App স্বয়ংক্রিয় মোড সুইচিং চালু হয়েছে।"
+                    } else {
+                        "Per-App স্বয়ংক্রিয় মোড সুইচিং বন্ধ করা হয়েছে।"
+                    },
+                );
+            }
+            ID_MENU_LAYOUT_VIEWER => {
+                super::layout_viewer::LayoutViewerWindow::open();
+            }
+            ID_MENU_SNIPPET_PICKER => unsafe {
+                super::snippet_picker::SnippetPickerWindow::open(GetForegroundWindow());
+            },
+            ID_MENU_CHANGELOG => {
+                super::changelog::ChangelogWindow::open(false);
             }
             ID_MENU_SETTINGS => {
                 super::settings::SettingsWindow::open();
