@@ -307,7 +307,7 @@ unsafe extern "system" fn layout_viewer_proc(
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 368,
                 54,
-                180,
+                200,
                 28,
                 hwnd,
                 IDC_BTN_SHIFT,

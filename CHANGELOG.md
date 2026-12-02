@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.1] - 2026-12-02
+
+### Release v1.1.1 — Self-Updater Fix, Download Size Progress & Dialog Button Polish
+
+#### Fixed
+* **Reliable In-Place Self-Updater (`v1.0.1+ → v1.1.1`):** Resolved an issue where silent `/S` upgrades updated Windows Add/Remove Programs (`DisplayVersion`) while leaving `bornomala.exe` / `bornomala_tsf*.dll` unreplaced when locked by the running updater wizard or Explorer. Fixed the main window class lookup (`BornomalaCoreMsgClass`), staged `--update-wizard` from `%LOCALAPPDATA%\Bornomala\updates\bornomala-updater.exe`, and added safe NTFS rename-aside + deferred `MoveFileExW` cleanup (`InstallBinarySafe`) in `bornomala_setup.nsi`.
+* **Live Downloader Total Size & Progress:** Corrected WinINet `HTTP_QUERY_CONTENT_LENGTH` (`5`), seeded total size from GitHub Release asset metadata (`candidate.asset_size`), and switched transfer progress to byte precision so MB/KB size and percentages render immediately instead of `0.0 MB`.
+* **Dialog & Button Text Overflow Polish:** Widened prompt, downloader, update wizard, settings (Check Now / Changelog / TSF regsvr32 / footer), about, changelog, layout viewer, converter, and snippet picker buttons and windows so bilingual Bangla/English labels fit cleanly within button borders.
+
+---
+
 ## [1.1.0] - 2026-12-02
 
 ### Release v1.1.0 — TSF, Layouts, Smart Memory v2, Quick Calculator & Per-App Fix

@@ -43,8 +43,8 @@ impl AboutWindow {
 
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let width = 520;
-            let height = 434;
+            let width = 556;
+            let height = 436;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
 
@@ -111,8 +111,8 @@ unsafe extern "system" fn about_wnd_proc(
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 20,
                 385,
-                100,
-                32,
+                110,
+                34,
                 hwnd,
                 ID_BTN_ABOUT_GITHUB,
                 hinst,
@@ -125,10 +125,10 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("✨ পরিবর্তনসমূহ").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                128,
+                138,
                 385,
-                122,
-                32,
+                150,
+                34,
                 hwnd,
                 ID_BTN_ABOUT_CHANGELOG,
                 hinst,
@@ -141,10 +141,10 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("📧 সাপোর্ট").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                258,
+                296,
                 385,
-                114,
-                32,
+                116,
+                34,
                 hwnd,
                 ID_BTN_ABOUT_FEEDBACK,
                 hinst,
@@ -157,10 +157,10 @@ unsafe extern "system" fn about_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("✕ বন্ধ করুন").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                380,
+                420,
                 385,
-                106,
-                32,
+                116,
+                34,
                 hwnd,
                 ID_BTN_ABOUT_CLOSE,
                 hinst,

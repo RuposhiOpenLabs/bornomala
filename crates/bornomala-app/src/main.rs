@@ -23,20 +23,24 @@ mod stub;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
-    // 1. Elevated Update Wizard Mode (--update-wizard <payload_path> <new_version>)
+    // 1. Elevated Update Wizard Mode (--update-wizard <payload_path> <new_version> [target_app_exe])
     if let Some(pos) = args.iter().position(|a| a == "--update-wizard") {
         let payload = args.get(pos + 1).cloned().unwrap_or_default();
         let target_ver = args.get(pos + 2).cloned().unwrap_or_else(|| "0.2.0".into());
+        let target_app_exe = args.get(pos + 3).map(|s| s.as_str());
         #[cfg(target_os = "windows")]
         {
             unsafe {
-                win32::updater::run_update_wizard(&payload, &target_ver);
+                win32::updater::run_update_wizard(&payload, &target_ver, target_app_exe);
             }
             return;
         }
         #[cfg(not(target_os = "windows"))]
         {
-            println!("Update wizard for {} target: {}", payload, target_ver);
+            println!(
+                "Update wizard for {} target: {} (app: {:?})",
+                payload, target_ver, target_app_exe
+            );
             return;
         }
     }

@@ -225,6 +225,7 @@ pub fn fetch_url_string(url: &str) -> Result<String, String> {
 pub fn download_file_with_progress<F>(
     url: &str,
     dest_path: &Path,
+    expected_total_bytes: u64,
     cancel_flag: Arc<AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), String>
@@ -253,11 +254,12 @@ where
             return Err("Failed to connect to download source".into());
         }
 
-        // Query total content length
+        // Query total Content-Length from HTTP headers (HTTP_QUERY_CONTENT_LENGTH = 5),
+        // falling back to GitHub API asset size if omitted or redirected via chunked encoding.
         let mut content_length: u32 = 0;
         let mut buf_len: u32 = std::mem::size_of::<u32>() as u32;
         let mut index: u32 = 0;
-        let total_size = if HttpQueryInfoW(
+        let header_size = if HttpQueryInfoW(
             h_url,
             HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER,
             &mut content_length as *mut u32 as *mut c_void,
@@ -269,12 +271,19 @@ where
         } else {
             0
         };
+        let total_size = if header_size > 0 {
+            header_size
+        } else {
+            expected_total_bytes
+        };
 
         if let Some(parent) = dest_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let mut file = fs::File::create(dest_path)
             .map_err(|e| format!("Cannot create local download file: {}", e))?;
+
+        on_progress(0, total_size, 0.0);
 
         let mut buffer = [0u8; 16384];
         let mut downloaded: u64 = 0;
@@ -314,14 +323,14 @@ where
                 current_speed = (bytes_since_tick as f64) / elapsed;
                 bytes_since_tick = 0;
                 last_tick = Instant::now();
-                on_progress(downloaded, total_size, current_speed);
+                on_progress(downloaded, total_size.max(downloaded), current_speed);
             }
         }
 
         InternetCloseHandle(h_url);
         InternetCloseHandle(h_internet);
 
-        on_progress(downloaded, total_size, current_speed);
+        on_progress(downloaded, total_size.max(downloaded), current_speed);
         Ok(())
     }
 }
@@ -365,8 +374,8 @@ impl UpdatePromptWindow {
 
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
-        let width = 480;
-        let height = 260;
+        let width = 600;
+        let height = 264;
         let x = (screen_w - width) / 2;
         let y = (screen_h - height) / 2;
 
@@ -414,8 +423,8 @@ impl UpdatePromptWindow {
             to_wide("এখনই আপডেট করুন (Update Now)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
             24,
-            200,
-            200,
+            202,
+            236,
             38,
             hwnd,
             BTN_UPDATE_NOW,
@@ -430,9 +439,9 @@ impl UpdatePromptWindow {
             to_wide("BUTTON").as_ptr(),
             to_wide("পরে মনে করিয়ে দিন (Later)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            234,
-            200,
-            140,
+            270,
+            202,
+            180,
             38,
             hwnd,
             BTN_LATER,
@@ -447,9 +456,9 @@ impl UpdatePromptWindow {
             to_wide("BUTTON").as_ptr(),
             to_wide("বাদ দিন (Skip)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            382,
-            200,
-            74,
+            460,
+            202,
+            116,
             38,
             hwnd,
             BTN_SKIP,
@@ -537,7 +546,7 @@ unsafe extern "system" fn prompt_wnd_proc(
                 let mut v_rect = RECT {
                     left: 24,
                     top: 72,
-                    right: 460,
+                    right: 576,
                     bottom: 96,
                 };
                 DrawTextW(
@@ -571,7 +580,7 @@ unsafe extern "system" fn prompt_wnd_proc(
                 let mut d_rect = RECT {
                     left: 24,
                     top: 104,
-                    right: 456,
+                    right: 576,
                     bottom: 180,
                 };
                 DrawTextW(
@@ -653,10 +662,38 @@ pub struct DownloaderWindow;
 
 static mut DL_HWND: HWND = 0;
 static DL_PROGRESS_PCT: AtomicU64 = AtomicU64::new(0);
-static DL_DOWNLOADED_KB: AtomicU64 = AtomicU64::new(0); // in KB
-static DL_TOTAL_KB: AtomicU64 = AtomicU64::new(0); // in KB
-static DL_SPEED_KB: AtomicU64 = AtomicU64::new(0); // in KB/s
+static DL_DOWNLOADED_BYTES: AtomicU64 = AtomicU64::new(0);
+static DL_TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
+static DL_SPEED_BPS: AtomicU64 = AtomicU64::new(0);
 static DL_CANCEL_FLAG: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+fn format_dl_progress_text(down_bytes: u64, total_bytes: u64, pct: u64) -> String {
+    if total_bytes == 0 {
+        let down_str = if down_bytes >= 1024 * 1024 {
+            format!("{:.1} MB", (down_bytes as f64) / (1024.0 * 1024.0))
+        } else {
+            format!("{} KB", down_bytes / 1024)
+        };
+        format!("{} (ডাউনলোড হচ্ছে...)", down_str)
+    } else if total_bytes >= 1024 * 1024 {
+        format!(
+            "{:.1} MB / {:.1} MB ({}%)",
+            (down_bytes as f64) / (1024.0 * 1024.0),
+            (total_bytes as f64) / (1024.0 * 1024.0),
+            pct
+        )
+    } else {
+        format!("{} KB / {} KB ({}%)", down_bytes / 1024, total_bytes / 1024, pct)
+    }
+}
+
+fn format_dl_speed_text(bps: u64) -> String {
+    if bps >= 1024 * 1024 {
+        format!("{:.2} MB/s", (bps as f64) / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB/s", bps / 1024)
+    }
+}
 static DL_STATUS_MSG: Mutex<String> = Mutex::new(String::new());
 static DL_ERROR_MSG: Mutex<String> = Mutex::new(String::new());
 static DL_TARGET_INFO: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
@@ -692,9 +729,9 @@ impl DownloaderWindow {
         }
 
         DL_PROGRESS_PCT.store(0, Ordering::SeqCst);
-        DL_DOWNLOADED_KB.store(0, Ordering::SeqCst);
-        DL_TOTAL_KB.store(0, Ordering::SeqCst);
-        DL_SPEED_KB.store(0, Ordering::SeqCst);
+        DL_DOWNLOADED_BYTES.store(0, Ordering::SeqCst);
+        DL_TOTAL_BYTES.store(candidate.asset_size, Ordering::SeqCst);
+        DL_SPEED_BPS.store(0, Ordering::SeqCst);
         set_dl_status("গিটহাব থেকে আপডেট ফাইল ডাউনলোড হচ্ছে...");
         set_dl_error("");
 
@@ -714,8 +751,8 @@ impl DownloaderWindow {
 
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
-        let width = 480;
-        let height = 228;
+        let width = 520;
+        let height = 234;
         let x = (screen_w - width) / 2;
         let y = (screen_h - height) / 2;
 
@@ -743,10 +780,10 @@ impl DownloaderWindow {
             to_wide("BUTTON").as_ptr(),
             to_wide("বাতিল (Cancel)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            340,
-            172,
-            110,
-            34,
+            344,
+            174,
+            150,
+            36,
             hwnd,
             BTN_CANCEL_DOWNLOAD,
             hinst,
@@ -788,17 +825,18 @@ impl DownloaderWindow {
             let res = download_file_with_progress(
                 &cand_clone.download_url,
                 &target_file_clone,
+                cand_clone.asset_size,
                 cancel_flag.clone(),
                 |downloaded, total, speed| {
                     let pct = if total > 0 {
-                        (downloaded * 100) / total
+                        ((downloaded * 100) / total).min(100)
                     } else {
                         0
                     };
                     DL_PROGRESS_PCT.store(pct, Ordering::Relaxed);
-                    DL_DOWNLOADED_KB.store(downloaded / 1024, Ordering::Relaxed);
-                    DL_TOTAL_KB.store(total / 1024, Ordering::Relaxed);
-                    DL_SPEED_KB.store((speed / 1024.0) as u64, Ordering::Relaxed);
+                    DL_DOWNLOADED_BYTES.store(downloaded, Ordering::Relaxed);
+                    DL_TOTAL_BYTES.store(total, Ordering::Relaxed);
+                    DL_SPEED_BPS.store(speed.max(0.0) as u64, Ordering::Relaxed);
 
                     unsafe {
                         PostMessageW(dl_hwnd, WM_DL_PROGRESS, 0, 0);
@@ -916,15 +954,16 @@ unsafe extern "system" fn dl_wnd_proc(
             let old_font = SelectObject(mem_dc, GetStockObject(17));
 
             // Progress Bar Track
+            let track_right = w - 24;
             let track_brush = CreateSolidBrush(rgb(230, 220, 195));
             let border_pen = CreatePen(PS_SOLID, 1, rgb(6, 106, 74));
             let old_pen = SelectObject(mem_dc, border_pen);
             let old_track_brush = SelectObject(mem_dc, track_brush);
-            RoundRect(mem_dc, 24, 62, 456, 86, 10, 10);
+            RoundRect(mem_dc, 24, 62, track_right, 86, 10, 10);
 
             // Progress Bar Fill
             let pct = DL_PROGRESS_PCT.load(Ordering::Relaxed).min(100);
-            let fill_width = ((456 - 24) * (pct as i32)) / 100;
+            let fill_width = (((track_right - 24) as u64 * pct) / 100) as i32;
             if fill_width > 0 {
                 let fill_brush = CreateSolidBrush(rgb(6, 106, 74));
                 SelectObject(mem_dc, fill_brush);
@@ -957,26 +996,17 @@ unsafe extern "system" fn dl_wnd_proc(
             SelectObject(mem_dc, stats_font);
             SetTextColor(mem_dc, rgb(30, 50, 40));
 
-            let down_kb = DL_DOWNLOADED_KB.load(Ordering::Relaxed);
-            let tot_kb = DL_TOTAL_KB.load(Ordering::Relaxed);
-            let speed_kb = DL_SPEED_KB.load(Ordering::Relaxed);
+            let down_bytes = DL_DOWNLOADED_BYTES.load(Ordering::Relaxed);
+            let tot_bytes = DL_TOTAL_BYTES.load(Ordering::Relaxed);
+            let speed_bps = DL_SPEED_BPS.load(Ordering::Relaxed);
 
-            let stats_left = format!(
-                "{:.1} MB / {:.1} MB ({}%)",
-                (down_kb as f64) / 1024.0,
-                (tot_kb as f64) / 1024.0,
-                pct
-            );
-            let stats_right = if speed_kb >= 1024 {
-                format!("{:.2} MB/s", (speed_kb as f64) / 1024.0)
-            } else {
-                format!("{} KB/s", speed_kb)
-            };
+            let stats_left = format_dl_progress_text(down_bytes, tot_bytes, pct);
+            let stats_right = format_dl_speed_text(speed_bps);
 
             let mut sl_rect = RECT {
                 left: 26,
                 top: 94,
-                right: 280,
+                right: w - 170,
                 bottom: 120,
             };
             DrawTextW(
@@ -988,9 +1018,9 @@ unsafe extern "system" fn dl_wnd_proc(
             );
 
             let mut sr_rect = RECT {
-                left: 280,
+                left: w - 166,
                 top: 94,
-                right: 454,
+                right: w - 26,
                 bottom: 120,
             };
             DrawTextW(
@@ -1006,8 +1036,8 @@ unsafe extern "system" fn dl_wnd_proc(
             let mut st_rect = RECT {
                 left: 26,
                 top: 126,
-                right: 454,
-                bottom: 154,
+                right: w - 26,
+                bottom: 156,
             };
             DrawTextW(
                 mem_dc,
@@ -1047,12 +1077,25 @@ unsafe extern "system" fn dl_wnd_proc(
                     let target_info = DL_TARGET_INFO.lock().ok().and_then(|mut t| t.take());
                     if let Some((target_file, version)) = target_info {
                         if let Ok(current_exe) = std::env::current_exe() {
+                            // Copy self outside the install directory so the elevated wizard
+                            // never holds C:\Program Files\Bornomala\bornomala.exe locked during setup.
+                            let updater_copy = target_file
+                                .parent()
+                                .map(|dir| dir.join("bornomala-updater.exe"));
+                            let launch_exe = match updater_copy {
+                                Some(ref copy_path) if fs::copy(&current_exe, copy_path).is_ok() => {
+                                    copy_path.clone()
+                                }
+                                _ => current_exe.clone(),
+                            };
+
                             let runas = to_wide("runas");
-                            let exe_wide = to_wide(&current_exe.to_string_lossy());
+                            let exe_wide = to_wide(&launch_exe.to_string_lossy());
                             let params = format!(
-                                "--update-wizard \"{}\" \"{}\"",
+                                "--update-wizard \"{}\" \"{}\" \"{}\"",
                                 target_file.to_string_lossy(),
-                                version
+                                version,
+                                current_exe.to_string_lossy()
                             );
                             let params_wide = to_wide(&params);
 
@@ -1140,14 +1183,107 @@ const BTN_WIZARD_CANCEL: usize = 3002;
 static mut WIZARD_HWND: HWND = 0;
 static WIZARD_PAYLOAD: Mutex<String> = Mutex::new(String::new());
 static WIZARD_VERSION: Mutex<String> = Mutex::new(String::new());
+static WIZARD_TARGET_APP: Mutex<String> = Mutex::new(String::new());
 static WIZARD_UPDATING: AtomicBool = AtomicBool::new(false);
 
-pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
+unsafe fn close_window_class_and_wait(class_name: &str) {
+    let cls = to_wide(class_name);
+    let my_pid = std::process::id();
+    for _ in 0..5 {
+        let hwnd = FindWindowW(cls.as_ptr(), std::ptr::null());
+        if hwnd == 0 {
+            break;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == my_pid {
+            break;
+        }
+        let hproc = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, 0, pid);
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        if hproc != 0 {
+            let wait_res = WaitForSingleObject(hproc, 1200);
+            if wait_res != WAIT_OBJECT_0 {
+                TerminateProcess(hproc, 0);
+                WaitForSingleObject(hproc, 1000);
+            }
+            CloseHandle(hproc);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+}
+
+unsafe fn close_running_bornomala_windows() {
+    for cls in [
+        "BornomalaCoreMsgClass",
+        "BornomalaToolbarClass",
+        "BornomalaConverterClass",
+        "BornomalaSettingsClass",
+        "BornomalaAboutClass",
+        "BornomalaLayoutViewerClass",
+        "BornomalaSnippetClass",
+        "BornomalaChangelogClass",
+        "BornomalaAppClass",
+    ] {
+        close_window_class_and_wait(cls);
+    }
+}
+
+fn resolve_installed_bornomala_exe() -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if let Ok(out) = std::process::Command::new("reg")
+        .args(["query", r"HKLM\Software\Bornomala", "/v", "InstallDir"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                if let Some((_, val)) = line.split_once("REG_SZ") {
+                    let dir = val.trim();
+                    if !dir.is_empty() {
+                        let candidate = Path::new(dir).join("bornomala.exe");
+                        if candidate.exists() {
+                            return candidate.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(target) = WIZARD_TARGET_APP.lock() {
+        if !target.is_empty() && Path::new(target.as_str()).exists() {
+            return target.clone();
+        }
+    }
+
+    let default_64 = r"C:\Program Files\Bornomala\bornomala.exe";
+    if Path::new(default_64).exists() {
+        return default_64.to_string();
+    }
+
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| default_64.to_string())
+}
+
+pub unsafe fn run_update_wizard(
+    payload_path: &str,
+    target_version: &str,
+    target_app_exe: Option<&str>,
+) {
     if let Ok(mut lock) = WIZARD_PAYLOAD.lock() {
         *lock = payload_path.to_string();
     }
     if let Ok(mut lock) = WIZARD_VERSION.lock() {
         *lock = target_version.to_string();
+    }
+    if let Ok(mut lock) = WIZARD_TARGET_APP.lock() {
+        *lock = target_app_exe.unwrap_or_default().to_string();
     }
     WIZARD_UPDATING.store(false, Ordering::SeqCst);
 
@@ -1167,8 +1303,8 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
 
     let screen_w = GetSystemMetrics(SM_CXSCREEN);
     let screen_h = GetSystemMetrics(SM_CYSCREEN);
-    let width = 500;
-    let height = 270;
+    let width = 560;
+    let height = 276;
     let x = (screen_w - width) / 2;
     let y = (screen_h - height) / 2;
 
@@ -1215,8 +1351,8 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
         to_wide("আপডেট করুন (Update)").as_ptr(),
         WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
         180,
-        190,
-        180,
+        196,
+        216,
         42,
         hwnd,
         BTN_WIZARD_UPDATE,
@@ -1231,9 +1367,9 @@ pub unsafe fn run_update_wizard(payload_path: &str, target_version: &str) {
         to_wide("BUTTON").as_ptr(),
         to_wide("বাতিল (Cancel)").as_ptr(),
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        372,
-        190,
-        94,
+        408,
+        196,
+        128,
         42,
         hwnd,
         BTN_WIZARD_CANCEL,
@@ -1313,7 +1449,7 @@ unsafe extern "system" fn wizard_wnd_proc(
             let mut v_rect = RECT {
                 left: 24,
                 top: 80,
-                right: 480,
+                right: 536,
                 bottom: 106,
             };
             DrawTextW(
@@ -1353,7 +1489,7 @@ unsafe extern "system" fn wizard_wnd_proc(
             let mut i_rect = RECT {
                 left: 24,
                 top: 114,
-                right: 476,
+                right: 536,
                 bottom: 180,
             };
             DrawTextW(
@@ -1388,59 +1524,43 @@ unsafe extern "system" fn wizard_wnd_proc(
                 let payload = WIZARD_PAYLOAD.lock().map(|p| p.clone()).unwrap_or_default();
 
                 std::thread::spawn(move || {
-                    // 1. Close existing running instance of bornomala.exe safely via Win32 API
+                    // 1. Close existing running Bornomala windows and wait cleanly for process exit
                     unsafe {
-                        let main_cls = to_wide("BornomalaAppClass");
-                        let main_h = FindWindowW(main_cls.as_ptr(), std::ptr::null());
-                        if main_h != 0 {
-                            SendMessageW(main_h, WM_CLOSE, 0, 0);
-                            let mut pid: u32 = 0;
-                            GetWindowThreadProcessId(main_h, &mut pid);
-                            if pid != 0 && pid != std::process::id() {
-                                let hproc = OpenProcess(0x0001, 0, pid);
-                                if hproc != 0 {
-                                    TerminateProcess(hproc, 0);
-                                    CloseHandle(hproc);
-                                }
-                            }
-                        }
-
-                        let tb_cls = to_wide("BornomalaToolbarClass");
-                        let tb_h = FindWindowW(tb_cls.as_ptr(), std::ptr::null());
-                        if tb_h != 0 {
-                            SendMessageW(tb_h, WM_CLOSE, 0, 0);
-                            let mut pid: u32 = 0;
-                            GetWindowThreadProcessId(tb_h, &mut pid);
-                            if pid != 0 && pid != std::process::id() {
-                                let hproc = OpenProcess(0x0001, 0, pid);
-                                if hproc != 0 {
-                                    TerminateProcess(hproc, 0);
-                                    CloseHandle(hproc);
-                                }
-                            }
-                        }
+                        close_running_bornomala_windows();
                     }
-
-                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    std::thread::sleep(std::time::Duration::from_millis(300));
 
                     // 2. Execute verified setup with /S (Silent update - no manual setup required)
                     let status = std::process::Command::new(&payload).arg("/S").status();
+                    let ok = status.as_ref().map(|s| s.success()).unwrap_or(false);
 
-                    // 3. Restart the newly updated Bornomala app with one-time Changelog trigger
-                    let install_dir = r"C:\Program Files\Bornomala\bornomala.exe";
-                    let target_exe = if Path::new(install_dir).exists() {
-                        install_dir.to_string()
-                    } else if let Ok(current) = std::env::current_exe() {
-                        current.to_string_lossy().to_string()
+                    if ok {
+                        // 3. Restart the newly updated Bornomala app with one-time Changelog trigger
+                        let target_exe = resolve_installed_bornomala_exe();
+                        let _ = std::process::Command::new(&target_exe)
+                            .arg("--post-update")
+                            .spawn();
                     } else {
-                        install_dir.to_string()
-                    };
-
-                    let mut cmd = std::process::Command::new(&target_exe);
-                    if status.map(|s| s.success()).unwrap_or(true) {
-                        cmd.arg("--post-update");
+                        let detail = match status {
+                            Ok(code) => format!(
+                                "ইনস্টলার সম্পূর্ণ হতে পারেনি (Exit code: {:?})।\nদয়া করে ম্যানুয়ালি ইনস্টলারটি চালান।\n\n{}",
+                                code.code(),
+                                payload
+                            ),
+                            Err(e) => format!(
+                                "আপডেট ইনস্টলার চালু করা যায়নি: {}\n\n{}",
+                                e, payload
+                            ),
+                        };
+                        unsafe {
+                            MessageBoxW(
+                                0,
+                                to_wide(&detail).as_ptr(),
+                                to_wide("বর্ণমালা আপডেট ত্রুটি (Update Failed)").as_ptr(),
+                                0x00000010,
+                            );
+                        }
                     }
-                    let _ = cmd.spawn();
 
                     // 4. Exit wizard
                     std::process::exit(0);
@@ -1458,5 +1578,36 @@ unsafe extern "system" fn wizard_wnd_proc(
         }
 
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_dl_progress_text, format_dl_speed_text};
+
+    #[test]
+    fn test_format_dl_progress_text_mb_and_kb() {
+        assert_eq!(
+            format_dl_progress_text(0, 25_000_000, 0),
+            "0.0 MB / 23.8 MB (0%)"
+        );
+        assert_eq!(
+            format_dl_progress_text(12_500_000, 25_000_000, 50),
+            "11.9 MB / 23.8 MB (50%)"
+        );
+        assert_eq!(
+            format_dl_progress_text(256 * 1024, 512 * 1024, 50),
+            "256 KB / 512 KB (50%)"
+        );
+        assert_eq!(
+            format_dl_progress_text(2 * 1024 * 1024, 0, 0),
+            "2.0 MB (ডাউনলোড হচ্ছে...)"
+        );
+    }
+
+    #[test]
+    fn test_format_dl_speed_text() {
+        assert_eq!(format_dl_speed_text(512 * 1024), "512 KB/s");
+        assert_eq!(format_dl_speed_text(2 * 1024 * 1024 + 512 * 1024), "2.50 MB/s");
     }
 }

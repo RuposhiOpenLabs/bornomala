@@ -50,7 +50,7 @@ impl SnippetPickerWindow {
             wc.lpszClassName = class_name.as_ptr();
             RegisterClassExW(&wc);
 
-            let width = 424;
+            let width = 456;
             let height = 382;
             let anchor = get_caret_anchor_point();
             let hmon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
@@ -210,7 +210,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 WS_CHILD | WS_VISIBLE,
                 14,
                 46,
-                396,
+                428,
                 20,
                 hwnd,
                 0,
@@ -226,7 +226,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
                 14,
                 70,
-                396,
+                428,
                 28,
                 hwnd,
                 IDC_SEARCH_EDIT,
@@ -242,7 +242,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
                 14,
                 106,
-                396,
+                428,
                 168,
                 hwnd,
                 IDC_SNIPPET_LIST,
@@ -258,7 +258,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 WS_CHILD | WS_VISIBLE,
                 14,
                 280,
-                396,
+                428,
                 38,
                 hwnd,
                 IDC_PREVIEW_LBL,
@@ -274,7 +274,7 @@ unsafe extern "system" fn snippet_wnd_proc(
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                 14,
                 326,
-                168,
+                188,
                 34,
                 hwnd,
                 IDC_BTN_INSERT,
@@ -288,9 +288,9 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("📋 কপি করুন").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                190,
+                210,
                 326,
-                114,
+                118,
                 34,
                 hwnd,
                 IDC_BTN_COPY,
@@ -304,9 +304,9 @@ unsafe extern "system" fn snippet_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("বন্ধ (Esc)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                312,
+                336,
                 326,
-                98,
+                106,
                 34,
                 hwnd,
                 IDC_BTN_CLOSE,

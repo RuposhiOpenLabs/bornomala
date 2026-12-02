@@ -75,6 +75,35 @@ pub fn get_main_hwnd() -> HWND {
     unsafe { MAIN_HWND }
 }
 
+fn cleanup_stale_update_artifacts() {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name_s = name.to_string_lossy();
+                        if name_s.contains(".old.")
+                            || name_s.ends_with(".old")
+                            || name_s.ends_with(".new")
+                        {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(app_data) = std::env::var("LOCALAPPDATA") {
+            let updater_copy = std::path::PathBuf::from(app_data)
+                .join("Bornomala")
+                .join("updates")
+                .join("bornomala-updater.exe");
+            let _ = std::fs::remove_file(updater_copy);
+        }
+    });
+}
+
 pub fn minimize_toolbar_to_tray() {
     unsafe {
         FloatingToolbar::minimize();
@@ -216,7 +245,10 @@ pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
             PostMessageW(hwnd, WM_BORNOMALA_OPEN_CHANGELOG, post_up_val, 0);
         }
 
-        // 6. Start asynchronous background GitHub update check if enabled (skipped in Store MSIX builds)
+        // 6. Clean up any transient updater artifacts or .old files left after in-place upgrades
+        cleanup_stale_update_artifacts();
+
+        // 7. Start asynchronous background GitHub update check if enabled (skipped in Store MSIX builds)
         if cfg.auto_check_updates && !is_msix_packaged() {
             updater::init_update_checker(env!("CARGO_PKG_VERSION"));
         }

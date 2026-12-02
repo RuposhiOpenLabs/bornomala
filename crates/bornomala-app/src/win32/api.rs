@@ -851,6 +851,7 @@ extern "system" {
     pub fn UnhookWinEvent(hWinEventHook: HWINEVENTHOOK) -> BOOL;
     pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> usize;
     pub fn TerminateProcess(hProcess: usize, uExitCode: u32) -> BOOL;
+    pub fn WaitForSingleObject(hHandle: usize, dwMilliseconds: u32) -> u32;
     pub fn IsWindow(hWnd: HWND) -> BOOL;
     pub fn SHBrowseForFolderW(lpbi: *mut BROWSEINFOW) -> *mut c_void;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: LPWSTR) -> BOOL;
@@ -860,6 +861,10 @@ extern "system" {
 }
 
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+pub const PROCESS_TERMINATE: u32 = 0x0001;
+pub const SYNCHRONIZE: u32 = 0x00100000;
+pub const WAIT_OBJECT_0: u32 = 0x00000000;
+pub const WAIT_TIMEOUT: u32 = 0x00000102;
 pub const BIF_RETURNONLYFSDIRS: u32 = 0x00000001;
 pub const BIF_NEWDIALOGSTYLE: u32 = 0x00000040;
 
@@ -885,7 +890,7 @@ pub const INTERNET_OPEN_TYPE_PRECONFIG: u32 = 0;
 pub const INTERNET_FLAG_RELOAD: u32 = 0x80000000;
 pub const INTERNET_FLAG_NO_CACHE_WRITE: u32 = 0x04000000;
 pub const INTERNET_FLAG_SECURE: u32 = 0x00800000;
-pub const HTTP_QUERY_CONTENT_LENGTH: u32 = 19;
+pub const HTTP_QUERY_CONTENT_LENGTH: u32 = 5;
 pub const HTTP_QUERY_FLAG_NUMBER: u32 = 0x20000000;
 
 #[link(name = "wininet")]

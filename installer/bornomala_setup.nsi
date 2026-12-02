@@ -9,7 +9,7 @@
 Unicode true
 
 !define PRODUCT_NAME "Bornomala (বর্ণমালা)"
-!define PRODUCT_VERSION "1.1.0"
+!define PRODUCT_VERSION "1.1.1"
 !define PRODUCT_PUBLISHER "Ruposhi Open Labs"
 !define PRODUCT_DEVELOPER "Ryan Shelby"
 !define PRODUCT_WEB_SITE "https://github.com/RuposhiOpenLabs/bornomala"
@@ -182,66 +182,90 @@ LangString ^FontSize ${LANG_ENGLISH} "9"
 ; Helper Function: Safely Close Running Bornomala Instances Without taskkill.exe
 ; (Direct Win32 API calls prevent external taskkill.exe and framedynos.dll errors)
 ; ----------------------------------------------------------------------------
+; Helper Function: Gracefully close (or force terminate) up to 5 windows of a given class
+Function CloseWindowClassSafely
+  Exch $R0 ; Class name
+  Push $R1 ; HWND
+  Push $R2 ; PID
+  Push $R3 ; Loop counter
+  Push $R4 ; Process handle
+  Push $R5 ; Own PID
+
+  System::Call 'kernel32::GetCurrentProcessId() i.s'
+  Pop $R5
+  StrCpy $R3 0
+
+_cwc_loop:
+  IntOp $R3 $R3 + 1
+  IntCmp $R3 6 _cwc_done _cwc_find _cwc_done
+
+_cwc_find:
+  FindWindow $R1 "$R0" ""
+  StrCmp $R1 0 _cwc_done
+  System::Call 'user32::GetWindowThreadProcessId(p $R1, *i .s)'
+  Pop $R2
+  StrCmp $R2 $R5 _cwc_done
+
+  ; Open process handle before WM_CLOSE so we can wait for clean exit
+  StrCpy $R4 0
+  StrCmp $R2 0 +3
+    System::Call 'kernel32::OpenProcess(i 0x00100001, i 0, i $R2) p.s'
+    Pop $R4
+
+  SendMessage $R1 16 0 0 ; WM_CLOSE
+  StrCmp $R4 0 _cwc_wait_sleep
+    System::Call 'kernel32::WaitForSingleObject(p $R4, i 1200) i.s'
+    Pop $0
+    IntCmp $0 0 _cwc_closed
+      ; Timed out after WM_CLOSE -> force terminate and wait for lock release
+      System::Call 'kernel32::TerminateProcess(p $R4, i 0)'
+      System::Call 'kernel32::WaitForSingleObject(p $R4, i 1000)'
+  _cwc_closed:
+    System::Call 'kernel32::CloseHandle(p $R4)'
+    Goto _cwc_loop
+
+_cwc_wait_sleep:
+  Sleep 250
+  Goto _cwc_loop
+
+_cwc_done:
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
 Function CloseRunningInstances
   Push $0
-  Push $1
-  Push $2
 
-  ; 1. Check Main App Window (BornomalaAppClass)
-  FindWindow $0 "BornomalaAppClass" ""
-  StrCmp $0 0 check_tb
-    SendMessage $0 16 0 0 ; WM_CLOSE
-    Sleep 250
-    ; If still alive, terminate process cleanly via PID
-    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
-    StrCmp $1 0 check_tb
-    System::Call 'kernel32::OpenProcess(i 0x0001, i 0, i r1) p .r2'
-    StrCmp $2 0 check_tb
-    System::Call 'kernel32::TerminateProcess(p r2, i 0)'
-    System::Call 'kernel32::CloseHandle(p r2)'
+  ; 1. Main Core Event Window (actual Bornomala main window class)
+  Push "BornomalaCoreMsgClass"
+  Call CloseWindowClassSafely
 
-check_tb:
-  ; 2. Check Floating Toolbar Window (BornomalaToolbarClass)
-  FindWindow $0 "BornomalaToolbarClass" ""
-  StrCmp $0 0 check_conv
-    SendMessage $0 16 0 0 ; WM_CLOSE
-    Sleep 200
-    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
-    StrCmp $1 0 check_conv
-    System::Call 'kernel32::OpenProcess(i 0x0001, i 0, i r1) p .r2'
-    StrCmp $2 0 check_conv
-    System::Call 'kernel32::TerminateProcess(p r2, i 0)'
-    System::Call 'kernel32::CloseHandle(p r2)'
+  ; 2. Floating Toolbar & legacy class
+  Push "BornomalaToolbarClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaAppClass"
+  Call CloseWindowClassSafely
 
-check_conv:
-  FindWindow $0 "BornomalaConverterClass" ""
-  StrCmp $0 0 check_sett
-    SendMessage $0 16 0 0
+  ; 3. Auxiliary GUI Windows (Converter, Settings, About, Viewer, Snippet, Changelog)
+  ; Intentionally excludes BornomalaUpdateWizardClass so elevated self-updater stays alive
+  ; to finish waiting on /S and relaunch the newly updated binary.
+  Push "BornomalaConverterClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaSettingsClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaAboutClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaLayoutViewerClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaSnippetClass"
+  Call CloseWindowClassSafely
+  Push "BornomalaChangelogClass"
+  Call CloseWindowClassSafely
 
-check_sett:
-  FindWindow $0 "BornomalaSettingsClass" ""
-  StrCmp $0 0 check_abt
-    SendMessage $0 16 0 0
-
-check_abt:
-  FindWindow $0 "BornomalaAboutClass" ""
-  StrCmp $0 0 check_extra
-    SendMessage $0 16 0 0
-
-check_extra:
-  FindWindow $0 "BornomalaLayoutViewerClass" ""
-  StrCmp $0 0 +2
-    SendMessage $0 16 0 0
-  FindWindow $0 "BornomalaSnippetClass" ""
-  StrCmp $0 0 +2
-    SendMessage $0 16 0 0
-  FindWindow $0 "BornomalaChangelogClass" ""
-  StrCmp $0 0 done_close
-    SendMessage $0 16 0 0
-
-done_close:
-  Pop $2
-  Pop $1
   Pop $0
 FunctionEnd
 
@@ -262,6 +286,10 @@ Function un.EnsureNotRunning
 
   un_check_windows:
     ; 2. Check Application Window Classes
+    FindWindow $0 "BornomalaCoreMsgClass" ""
+    IntCmp $0 0 +2
+      Goto un_is_running
+
     FindWindow $0 "BornomalaAppClass" ""
     IntCmp $0 0 +2
       Goto un_is_running
@@ -299,22 +327,40 @@ FunctionEnd
 ; Initialization Callback: Enable 64-bit Registry & File System Redirection
 ; ----------------------------------------------------------------------------
 Function .onInit
-  SetRegView 64
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
   ; Close any running instances gracefully without taskkill.exe
   Call CloseRunningInstances
 
   ; Initialize Font Conflict Policy: 0 = Ask, 1 = Install All (Replace All), 2 = Skip All
   StrCpy $FontConflictPolicy 0
 
-  ; Read previous installation directory or default to 64-bit Program Files
-  ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
-  ${If} $0 != ""
-    StrCpy $INSTDIR $0
-  ${Else}
+  ; Respect explicit /D= command-line override; otherwise resolve previous install directory
+  ${If} $INSTDIR == ""
+  ${OrIf} $INSTDIR == "$PROGRAMFILES\Bornomala"
+    ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+    ${If} $0 == ""
+    ${AndIf} ${RunningX64}
+      SetRegView 32
+      ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+      SetRegView 64
+    ${EndIf}
+    ; Self-heal if an older silent update accidentally wrote into x86 Program Files on 64-bit Windows
+    ; while the original installation exists under 64-bit Program Files.
     ${If} ${RunningX64}
-      StrCpy $INSTDIR "$PROGRAMFILES64\Bornomala"
+    ${AndIf} $0 == "$PROGRAMFILES\Bornomala"
+    ${AndIf} ${FileExists} "$PROGRAMFILES64\Bornomala\bornomala.exe"
+      StrCpy $0 "$PROGRAMFILES64\Bornomala"
+    ${EndIf}
+    ${If} $0 != ""
+      StrCpy $INSTDIR $0
     ${Else}
-      StrCpy $INSTDIR "$PROGRAMFILES\Bornomala"
+      ${If} ${RunningX64}
+        StrCpy $INSTDIR "$PROGRAMFILES64\Bornomala"
+      ${Else}
+        StrCpy $INSTDIR "$PROGRAMFILES\Bornomala"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -362,6 +408,8 @@ Function InstallFontWithConflictCheck
   IfFileExists "$R3" font_conflict_found do_copy_font
 
 font_conflict_found:
+  ; In silent /S mode (auto-updates), keep existing system fonts without stalling on prompts
+  IfSilent keep_existing_font
   ; Check existing global policy: 1 = Install All, 2 = Skip All
   IntCmp $FontConflictPolicy 1 do_copy_font
   IntCmp $FontConflictPolicy 2 keep_existing_font
@@ -407,6 +455,41 @@ FunctionEnd
 ; Installation Sections
 ; ----------------------------------------------------------------------------
 
+; Safely install or replace a binary even if currently locked by a running
+; process (e.g., older v1.0.1 updater wizard or Explorer/TSF hosts).
+; NTFS permits renaming in-use .exe/.dll files within the same directory.
+!macro InstallBinarySafe SRC_PATH FILE_NAME
+  !define _IBS_UID "${__COUNTER__}"
+  Push $R0
+  Push $R1
+  Delete "$INSTDIR\${FILE_NAME}.old"
+  Delete "$INSTDIR\${FILE_NAME}.new"
+  ClearErrors
+  IfFileExists "$INSTDIR\${FILE_NAME}" 0 _ibs_extract_${_IBS_UID}
+    Delete "$INSTDIR\${FILE_NAME}"
+    IfFileExists "$INSTDIR\${FILE_NAME}" 0 _ibs_extract_${_IBS_UID}
+      System::Call 'kernel32::GetCurrentProcessId() i.s'
+      Pop $R0
+      StrCpy $R1 "$INSTDIR\${FILE_NAME}.old.$R0"
+      Delete "$R1"
+      ClearErrors
+      Rename "$INSTDIR\${FILE_NAME}" "$R1"
+      ; Schedule deferred deletion on next reboot without triggering reboot prompts
+      System::Call 'kernel32::MoveFileExW(w "$R1", p 0, i 4)'
+  _ibs_extract_${_IBS_UID}:
+  ClearErrors
+  File "/oname=$INSTDIR\${FILE_NAME}" "${SRC_PATH}"
+  IfErrors 0 _ibs_done_${_IBS_UID}
+    ; Fallback if an external lock blocked Rename: stage .new and swap on reboot
+    File "/oname=$INSTDIR\${FILE_NAME}.new" "${SRC_PATH}"
+    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${FILE_NAME}.new", w "$INSTDIR\${FILE_NAME}", i 5)'
+    SetRebootFlag true
+  _ibs_done_${_IBS_UID}:
+  Pop $R1
+  Pop $R0
+  !undef _IBS_UID
+!macroend
+
 Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCore
   SectionIn RO
   SetShellVarContext all
@@ -428,13 +511,18 @@ Section "Bornomala Core Engine & TSF (প্রয়োজনীয়)" SecCor
   ; Ensure any previous running instances are terminated so files are not locked
   DetailPrint "পূর্বের চালু থাকা ইনস্ট্যান্স বন্ধ করা হচ্ছে..."
   Call CloseRunningInstances
-  Sleep 200
+  Sleep 250
 
-  ; Write Native Windows GUI Application & Libraries
-  File "/oname=bornomala.exe" "../target/x86_64-pc-windows-gnu/release/bornomala.exe"
-  File "/oname=bornomala_tsf.dll" "../target/x86_64-pc-windows-gnu/release/bornomala_tsf.dll"
-  File "/oname=bornomala_tsf_x86.dll" "../target/i686-pc-windows-gnu/release/bornomala_tsf.dll"
-  File "/oname=bornomala-cli.exe" "../target/x86_64-pc-windows-gnu/release/bornomala-cli.exe"
+  ; Clean up any previously deferred unlocked artifacts
+  Delete "$INSTDIR\*.old"
+  Delete "$INSTDIR\*.old.*"
+  Delete "$INSTDIR\*.new"
+
+  ; Write Native Windows GUI Application & Libraries (safe against in-use locks)
+  !insertmacro InstallBinarySafe "../target/x86_64-pc-windows-gnu/release/bornomala.exe" "bornomala.exe"
+  !insertmacro InstallBinarySafe "../target/x86_64-pc-windows-gnu/release/bornomala_tsf.dll" "bornomala_tsf.dll"
+  !insertmacro InstallBinarySafe "../target/i686-pc-windows-gnu/release/bornomala_tsf.dll" "bornomala_tsf_x86.dll"
+  !insertmacro InstallBinarySafe "../target/x86_64-pc-windows-gnu/release/bornomala-cli.exe" "bornomala-cli.exe"
   File "/oname=TERMS.txt" "terms.txt"
   File "bornomala.ico"
 

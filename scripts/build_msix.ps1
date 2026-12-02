@@ -2,7 +2,7 @@ param(
     [string]$IdentityName = $env:MSSTORE_IDENTITY_NAME,
     [string]$Publisher = $env:MSSTORE_PUBLISHER_ID,
     [string]$PublisherDisplayName = $(if ($env:MSSTORE_PUBLISHER_DISPLAY_NAME) { $env:MSSTORE_PUBLISHER_DISPLAY_NAME } else { "Ruposhi Open Labs" }),
-    [string]$Version = "1.1.0.0",
+    [string]$Version = "1.1.1.0",
     [string]$BinDir = "",
     [string]$OutDir = "target\msix"
 )

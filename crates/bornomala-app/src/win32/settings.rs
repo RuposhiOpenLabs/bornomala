@@ -108,7 +108,7 @@ impl SettingsWindow {
 
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let width = 690;
+            let width = 730;
             let height = 568;
             let x = (screen_w - width) / 2;
             let y = (screen_h - height) / 2;
@@ -507,10 +507,10 @@ unsafe extern "system" fn settings_wnd_proc(
                 );
                 SendMessageW(b, WM_SETFONT, f_bold, 1);
             };
-            mk_tab(18, 152, "⚙ সাধারণ ও মোড", ID_TAB_GENERAL);
-            mk_tab(176, 168, "⌨ শর্টকাট ও স্নিপেট", ID_TAB_SHORTCUTS);
-            mk_tab(350, 156, "🎨 থিম ও ফন্ট", ID_TAB_FONTS_THEME);
-            mk_tab(512, 152, "🔄 আপডেট ও TSF", ID_TAB_UPDATES_TSF);
+            mk_tab(18, 160, "⚙ সাধারণ ও মোড", ID_TAB_GENERAL);
+            mk_tab(184, 180, "⌨ শর্টকাট ও স্নিপেট", ID_TAB_SHORTCUTS);
+            mk_tab(370, 166, "🎨 থিম ও ফন্ট", ID_TAB_FONTS_THEME);
+            mk_tab(542, 170, "🔄 আপডেট ও TSF", ID_TAB_UPDATES_TSF);
 
             let mk_lbl = |tab: usize, x: i32, y: i32, w: i32, h: i32, txt: &str, bold: bool| {
                 let id = TAB_LBL_START[tab] + TAB_LBL_COUNTS[tab];
@@ -632,7 +632,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL,
                 205,
                 294,
-                290,
+                320,
                 200,
                 hwnd,
                 ID_CB_LAYOUT,
@@ -647,9 +647,9 @@ unsafe extern "system" fn settings_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("+ কাস্টম (.json)").as_ptr(),
                 WS_CHILD | BS_PUSHBUTTON,
-                505,
+                535,
                 293,
-                145,
+                167,
                 26,
                 hwnd,
                 ID_BTN_IMPORT_LAYOUT,
@@ -687,7 +687,7 @@ unsafe extern "system" fn settings_wnd_proc(
             if app_text.is_empty() {
                 app_text = "winword.exe = ansi\r\nphotoshop.exe = ansi\r\nnotepad.exe = phonetic\r\n".to_string();
             }
-            mk_edit(28, 408, 622, 76, ID_EDIT_PER_APP_RULES, &app_text, true);
+            mk_edit(28, 408, 674, 76, ID_EDIT_PER_APP_RULES, &app_text, true);
 
             // ==============================================================
             // TAB 1: Phonetic, Aliases, Hotkeys, Kothay Trigger, Custom Snippets
@@ -707,9 +707,9 @@ unsafe extern "system" fn settings_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide(&reset_mem_label).as_ptr(),
                 WS_CHILD | BS_PUSHBUTTON,
-                430,
+                438,
                 176,
-                226,
+                264,
                 24,
                 hwnd,
                 ID_BTN_RESET_MEMORY,
@@ -750,7 +750,7 @@ unsafe extern "system" fn settings_wnd_proc(
             for r in &config.custom_rules {
                 rules_txt.push_str(&format!("{} = {}\r\n", r.trigger, r.replacement));
             }
-            mk_edit(24, 360, 626, 48, ID_EDIT_CUSTOM_RULES, &rules_txt, true);
+            mk_edit(24, 360, 678, 48, ID_EDIT_CUSTOM_RULES, &rules_txt, true);
 
             mk_lbl(1, 24, 414, 620, 18, "৪. কাস্টম অফিস ও তারিখ স্নিপেট (যেমন: ;off = প্রধান কার্যালয়, ঢাকা):", true);
             let mut snip_txt = String::new();
@@ -761,7 +761,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     snip_txt.push_str(&format!("{} = {}\r\n", sk, sv));
                 }
             }
-            mk_edit(24, 434, 626, 56, ID_EDIT_CUSTOM_SNIPPETS, &snip_txt, true);
+            mk_edit(24, 434, 678, 56, ID_EDIT_CUSTOM_SNIPPETS, &snip_txt, true);
 
             // ==============================================================
             // TAB 2: Theme Switcher & Built-in Bangla Font Previewer / Repair
@@ -784,7 +784,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
                 28,
                 196,
-                622,
+                674,
                 122,
                 hwnd,
                 ID_LB_FONTS,
@@ -800,7 +800,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD,
                 28,
                 326,
-                622,
+                674,
                 20,
                 hwnd,
                 ID_LBL_FONT_INFO,
@@ -816,7 +816,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | BS_PUSHBUTTON,
                 28,
                 448,
-                622,
+                674,
                 34,
                 hwnd,
                 ID_BTN_REPAIR_FONTS,
@@ -844,8 +844,8 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | BS_PUSHBUTTON,
                 28,
                 170,
-                280,
-                34,
+                330,
+                36,
                 hwnd,
                 ID_BTN_CHECK_UPDATE_NOW,
                 hinst,
@@ -858,10 +858,10 @@ unsafe extern "system" fn settings_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("✨ নতুন পরিবর্তনসমূহ দেখুন (Changelog)").as_ptr(),
                 WS_CHILD | BS_PUSHBUTTON,
-                322,
+                372,
                 170,
-                280,
-                34,
+                330,
+                36,
                 hwnd,
                 ID_BTN_OPEN_CHANGELOG,
                 hinst,
@@ -883,7 +883,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD,
                 28,
                 252,
-                620,
+                660,
                 24,
                 hwnd,
                 ID_LBL_TSF_STATUS,
@@ -899,8 +899,8 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | BS_PUSHBUTTON,
                 28,
                 286,
-                380,
-                34,
+                540,
+                36,
                 hwnd,
                 ID_BTN_REG_TSF,
                 hinst,
@@ -918,7 +918,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 24,
                 506,
-                160,
+                185,
                 38,
                 hwnd,
                 ID_BTN_RESET_DEFAULTS,
@@ -932,9 +932,9 @@ unsafe extern "system" fn settings_wnd_proc(
                 to_wide("BUTTON").as_ptr(),
                 to_wide("✔ সংরক্ষণ ও প্রয়োগ করুন (Save)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                350,
+                344,
                 506,
-                215,
+                240,
                 38,
                 hwnd,
                 ID_BTN_SAVE,
@@ -946,11 +946,11 @@ unsafe extern "system" fn settings_wnd_proc(
             let btn_cancel = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
-                to_wide("বাতিল").as_ptr(),
+                to_wide("বাতিল (Cancel)").as_ptr(),
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                574,
+                596,
                 506,
-                84,
+                110,
                 38,
                 hwnd,
                 ID_BTN_CANCEL,
