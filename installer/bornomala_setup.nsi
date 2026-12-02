@@ -115,7 +115,7 @@ FunctionEnd
 
 ; Finish Page
 !define MUI_FINISHPAGE_TITLE "অভিনন্দন! বর্ণমালা v${PRODUCT_VERSION} ইনস্টলেশন সম্পন্ন হয়েছে"
-!define MUI_FINISHPAGE_TEXT "বর্ণমালা আপনার কম্পিউটারে সফলভাবে ইনস্টল ও কনফিগার হয়েছে।$\r$\n$\r$\nশর্টকাটসমূহ:$\r$\n• F12 / Ctrl + Space: ফোনেটিক বাংলা চালু/বন্ধ$\r$\n• Ctrl + Alt + V / Ctrl + Alt + B / Ctrl + Alt + E: ইউনিকোড / এএনএসআই / ইংরেজি$\r$\n• Ctrl + Alt + R: নির্বাচিত লেখা রূপান্তর (Unicode ↔ Bijoy)$\r$\n• Ctrl + Alt + W বা ১২৫০=== + Enter: সংখ্যা কথায় রূপান্তর$\r$\n• Ctrl + ;: স্নিপেট পিকার ও বাংলা তারিখ"
+!define MUI_FINISHPAGE_TEXT "বর্ণমালা আপনার কম্পিউটারে সফলভাবে ইনস্টল ও কনফিগার হয়েছে।$\r$\n$\r$\nশর্টকাটসমূহ:$\r$\n• F12 / Ctrl + Space: ফোনেটিক বাংলা চালু/বন্ধ$\r$\n• Ctrl + Alt + V / Ctrl + Alt + B / Ctrl + Alt + E: ইউনিকোড / এএনএসআই / ইংরেজি$\r$\n• Ctrl + Alt + R: নির্বাচিত লেখা রূপান্তর (Unicode ↔ Bijoy)$\r$\n• Ctrl + Alt + W: সংখ্যা কথায় রূপান্তর (Number to Words)$\r$\n• Ctrl + ;: স্নিপেট পিকার ও বাংলা তারিখ"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\bornomala.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "এখনই বর্ণমালা চালু করুন (Launch Bornomala)"
 !define MUI_FINISHPAGE_LINK "বর্ণমালা গিটহাব সংগ্রহশালা (GitHub Repository)"

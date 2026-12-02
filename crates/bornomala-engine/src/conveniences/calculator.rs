@@ -268,7 +268,7 @@ fn is_calc_expr_char(c: char) -> bool {
 }
 
 /// Detects a trailing `<math_expr><trigger>` (default `<expr>=`) immediately before pressing Enter,
-/// ensuring it never collides with Kothay triggers (`===`) or non-arithmetic text.
+/// ignoring repeated `==` / `===` comparisons or plain numbers without arithmetic operators.
 pub fn detect_inline_calculator_trigger(buffer: &str, trigger: &str) -> Option<(usize, String)> {
     let trig = trigger.trim();
     if trig.is_empty() || !buffer.ends_with(trig) {
@@ -280,7 +280,7 @@ pub fn detect_inline_calculator_trigger(buffer: &str, trigger: &str) -> Option<(
         return None;
     }
 
-    // Do not intercept repeated '=' triggers such as `==` or `===` reserved for Kothay or prose.
+    // Do not intercept repeated '=' sequences such as `==` or `===` used in code/prose.
     if trig == "=" && before_trig.ends_with('=') {
         return None;
     }

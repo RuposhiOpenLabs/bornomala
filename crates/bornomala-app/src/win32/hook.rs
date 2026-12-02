@@ -637,7 +637,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 };
                 Some(c)
             }
-            // Numeric keypad digits & arithmetic operators (fixes 452=== and calculator NumPad input)
+            // Numeric keypad digits & arithmetic operators (supports NumPad calculator input)
             0x60..=0x69 if !shift_down && (GetKeyState(VK_NUMLOCK as i32) & 1) != 0 => {
                 Some((b'0' + (vk - 0x60) as u8) as char)
             }
@@ -691,7 +691,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     sync_candidate_popup(&engine);
                     return 1; // Intercept and block original ASCII key
                 } else if maybe_pending_kothay_fallback {
-                    // Fallback when user typed `===` after pre-existing digits (e.g. cursor clicked after `452`)
+                    // Fallback when user typed `<expr>=` after pre-existing operands (e.g. cursor clicked after `125`)
                     spawn_inline_macro_line_fallback();
                     return 1;
                 } else if engine.active_scheme() != InputScheme::Phonetic
@@ -953,8 +953,8 @@ fn spawn_inline_digit_convert() {
     });
 }
 
-/// Handles `=== + Enter` (or `<expr>= + Enter`) when digits existed before focus/click
-/// by grabbing the current line prefix via `Shift+Home` -> `Ctrl+C`, resolving the macro,
+/// Handles `<expr>= + Enter` inline calculator macro when leading operands existed before focus/click
+/// by grabbing the current line prefix via `Shift+Home` -> `Ctrl+C`, evaluating the expression,
 /// replacing only the macro suffix cleanly, and falling back to a plain Enter if none matched.
 fn spawn_inline_macro_line_fallback() {
     if TRANSFORM_BUSY

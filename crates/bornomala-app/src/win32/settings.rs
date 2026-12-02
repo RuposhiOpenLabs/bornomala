@@ -47,7 +47,6 @@ const ID_EDIT_HK_CONVERTER: usize = 4015;
 const ID_EDIT_HK_INLINE_CONV: usize = 4050;
 const ID_EDIT_HK_KOTHAY: usize = 4051;
 const ID_EDIT_HK_SNIPPET: usize = 4052;
-const ID_EDIT_KOTHAY_TRIG: usize = 4053;
 const ID_EDIT_HK_BANGLISH: usize = 4054;
 const ID_EDIT_HK_DIGITS: usize = 4055;
 const ID_EDIT_CALC_TRIG: usize = 4056;
@@ -359,7 +358,6 @@ const TAB1_IDS: &[usize] = &[
     ID_EDIT_HK_INLINE_CONV,
     ID_EDIT_HK_KOTHAY,
     ID_EDIT_HK_SNIPPET,
-    ID_EDIT_KOTHAY_TRIG,
     ID_EDIT_HK_BANGLISH,
     ID_EDIT_HK_DIGITS,
     ID_EDIT_CALC_TRIG,
@@ -739,15 +737,13 @@ unsafe extern "system" fn settings_wnd_proc(
             mk_edit(125, 282, 90, 24, ID_EDIT_HK_KOTHAY, &config.hotkey_kothay_inline, false);
             mk_lbl(1, 230, 285, 95, 20, "স্নিপেট পিকার:", false);
             mk_edit(328, 282, 105, 24, ID_EDIT_HK_SNIPPET, &config.hotkey_snippet_picker, false);
-            mk_lbl(1, 450, 285, 95, 20, "কথায় ট্রিগার:", false);
-            mk_edit(545, 282, 105, 24, ID_EDIT_KOTHAY_TRIG, &config.kothay_inline_trigger, false);
+            mk_lbl(1, 450, 285, 95, 20, "গণনা ট্রিগার:", false);
+            mk_edit(545, 282, 105, 24, ID_EDIT_CALC_TRIG, &config.calculator_inline_trigger, false);
 
             mk_lbl(1, 28, 313, 95, 20, "বাংলিশ হটকি:", false);
             mk_edit(125, 310, 90, 24, ID_EDIT_HK_BANGLISH, &config.hotkey_banglish_convert, false);
             mk_lbl(1, 230, 313, 95, 20, "সংখ্যা টগল:", false);
             mk_edit(328, 310, 105, 24, ID_EDIT_HK_DIGITS, &config.hotkey_digit_convert, false);
-            mk_lbl(1, 450, 313, 95, 20, "গণনা ট্রিগার:", false);
-            mk_edit(545, 310, 105, 24, ID_EDIT_CALC_TRIG, &config.calculator_inline_trigger, false);
 
             mk_lbl(1, 24, 340, 620, 18, "৩. কাস্টম ফোনেটিক শব্দ (যেমন: bng = বাংলাদেশ):", true);
             let mut rules_txt = String::new();
@@ -1227,10 +1223,6 @@ unsafe extern "system" fn settings_wnd_proc(
                     config.hotkey_snippet_picker = get_edit_str(hwnd, ID_EDIT_HK_SNIPPET);
                     config.hotkey_banglish_convert = get_edit_str(hwnd, ID_EDIT_HK_BANGLISH);
                     config.hotkey_digit_convert = get_edit_str(hwnd, ID_EDIT_HK_DIGITS);
-                    let ktrig = get_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG);
-                    if !ktrig.is_empty() {
-                        config.kothay_inline_trigger = ktrig;
-                    }
                     let ctrig = get_edit_str(hwnd, ID_EDIT_CALC_TRIG);
                     if !ctrig.is_empty() {
                         config.calculator_inline_trigger = ctrig;
@@ -1336,7 +1328,6 @@ unsafe extern "system" fn settings_wnd_proc(
                     set_edit_str(hwnd, ID_EDIT_HK_INLINE_CONV, &d.hotkey_inline_convert);
                     set_edit_str(hwnd, ID_EDIT_HK_KOTHAY, &d.hotkey_kothay_inline);
                     set_edit_str(hwnd, ID_EDIT_HK_SNIPPET, &d.hotkey_snippet_picker);
-                    set_edit_str(hwnd, ID_EDIT_KOTHAY_TRIG, &d.kothay_inline_trigger);
                     set_edit_str(hwnd, ID_EDIT_HK_BANGLISH, &d.hotkey_banglish_convert);
                     set_edit_str(hwnd, ID_EDIT_HK_DIGITS, &d.hotkey_digit_convert);
                     set_edit_str(hwnd, ID_EDIT_CALC_TRIG, &d.calculator_inline_trigger);

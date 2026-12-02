@@ -29,10 +29,6 @@ fn default_theme_mode() -> String {
     "light".to_string()
 }
 
-fn default_kothay_trigger() -> String {
-    "===".to_string()
-}
-
 fn default_calc_trigger() -> String {
     "=".to_string()
 }
@@ -142,10 +138,6 @@ pub struct AppConfig {
     #[serde(default = "default_unicode_layout")]
     pub active_unicode_layout: String,
 
-    /// Inline Number-to-Kothay suffix trigger followed by Enter (e.g. `1250===` + Enter)
-    #[serde(default = "default_kothay_trigger")]
-    pub kothay_inline_trigger: String,
-
     /// Enable inline quick calculator macro (`<expr>=` + Enter, e.g. `125*8=` + Enter)
     #[serde(default = "default_true")]
     pub enable_inline_calculator: bool,
@@ -211,7 +203,6 @@ impl Default for AppConfig {
             bangla_digits: true,
             atomic_backspace: false,
             active_unicode_layout: default_unicode_layout(),
-            kothay_inline_trigger: default_kothay_trigger(),
             enable_inline_calculator: true,
             calculator_inline_trigger: default_calc_trigger(),
             enable_smart_learning: true,
@@ -375,7 +366,7 @@ mod tests {
         assert_eq!(loaded.default_mode, "phonetic");
         assert_eq!(loaded.active_unicode_layout, "classic_unicode");
         assert_eq!(loaded.theme_mode, "light");
-        assert_eq!(loaded.kothay_inline_trigger, "===");
+        assert_eq!(loaded.calculator_inline_trigger, "=");
         assert_eq!(loaded.custom_rules.len(), 3);
         assert_eq!(loaded.custom_rules[2].replacement, "জয় বাংলা");
     }

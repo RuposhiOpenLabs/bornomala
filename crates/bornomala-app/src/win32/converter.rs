@@ -1136,9 +1136,7 @@ unsafe extern "system" fn converter_wnd_proc(
 
             let cfg_snap = AppConfig::load();
             let k_hint_txt = format!(
-                "💡 শর্টকাট টিপস: যেকোনো অ্যাপে 420{} বা ৪২০{} + Enter (অথবা {} চাপলে 420 ➔ Four Hundred Twenty এবং ৪২০ ➔ চারশত বিশ) | ক্যালকুলেটর: 125*8{} + Enter!",
-                cfg_snap.kothay_inline_trigger,
-                cfg_snap.kothay_inline_trigger,
+                "💡 শর্টকাট টিপস: যেকোনো অ্যাপে সংখ্যা লিখে বা সিলেক্ট করে {} চাপলে ইংরেজি সংখ্যা ➔ ইংরেজি কথা ('Four Hundred Twenty') ও বাংলা সংখ্যা ➔ বাংলা কথা ('চারশত বিশ') হবে! | ক্যালকুলেটর: 125*8{} + Enter",
                 cfg_snap.hotkey_kothay_inline,
                 cfg_snap.calculator_inline_trigger
             );

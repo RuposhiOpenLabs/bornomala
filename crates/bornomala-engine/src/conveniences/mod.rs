@@ -9,9 +9,9 @@ pub mod text_expander;
 pub mod text_stats;
 
 pub use amount_to_words::{
-    amount_to_bangla_words, amount_to_english_words, detect_inline_kothay_trigger,
-    detect_number_script, number_to_bangla_words, number_to_english_words, number_to_words_auto,
-    parse_numeric_amount, NumberScript,
+    amount_to_bangla_words, amount_to_english_words, detect_number_script,
+    number_to_bangla_words, number_to_english_words, number_to_words_auto, parse_numeric_amount,
+    NumberScript,
 };
 pub use app_profile::AppProfileManager;
 pub use autostart::{
