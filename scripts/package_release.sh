@@ -17,6 +17,7 @@ cargo build --release --target x86_64-pc-windows-gnu -p bornomala-app -p bornoma
 cargo build --release --target i686-pc-windows-gnu -p bornomala-tsf
 
 echo "==> Building NSIS installer (installer/bornomala_setup.nsi)..."
+mkdir -p "$ROOT_DIR/target/installer" "$DIST_DIR"
 makensis installer/bornomala_setup.nsi
 
 echo "==> Staging Portable Windows x64 package..."
