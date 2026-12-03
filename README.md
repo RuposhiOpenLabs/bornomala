@@ -14,7 +14,15 @@
 **No crack. No virus. No invoice.**  
 *কোনো ক্র্যাক নেই। কোনো ভাইরাস নেই। কোনো ইনভয়েস নেই।*
 
-[English](#english) | [বাংলা](#বাংলা) | [Architecture](ARCHITECTURE.md) | [User Manual](MANUAL.md) | [Security](SECURITY.md)
+<p>
+  <a href="https://apps.microsoft.com/detail/9mvfpwg3sjfd">
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Bornomala from Microsoft Store" />
+  </a>
+</p>
+
+**[Get from Microsoft Store](https://apps.microsoft.com/detail/9mvfpwg3sjfd)** &nbsp;|&nbsp; **[GitHub Releases](https://github.com/RuposhiOpenLabs/bornomala/releases/latest)**
+
+[English](#english) | [বাংলা](#বাংলা) | [Architecture](ARCHITECTURE.md) | [User Manual](MANUAL.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
 
 **Publisher:** [Ruposhi Open Labs](https://github.com/RuposhiOpenLabs) &nbsp;|&nbsp; **Developer:** [Ryan Shelby](https://github.com/MdSagorMunshi/) &nbsp;|&nbsp; **Support:** [ryn@disr.it](mailto:ryn@disr.it)
 
@@ -116,9 +124,15 @@ cargo run -p bornomala-cli -- amount 125000.75 -l bn
 cargo run -p bornomala-cli -- date 2026 12 16
 ```
 
-### 4. Windows Installable Setup & Preloaded Fonts
-Download the Windows installer package:
-* **Installer Path:** `target/installer/Bornomala-Setup-v1.0.1.exe` (7.6 MB compressed)
+### 4. Download, Windows Installable Setup & Preloaded Fonts
+
+<a href="https://apps.microsoft.com/detail/9mvfpwg3sjfd">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="180" alt="Get Bornomala from Microsoft Store" />
+</a>
+
+* **Official Microsoft Store (Recommended):** [Download Bornomala on Microsoft Store](https://apps.microsoft.com/detail/9mvfpwg3sjfd) (automatic Store updates)
+* **GitHub Releases (Setup & Portable ZIP):** [Latest Release (`v1.1.1`)](https://github.com/RuposhiOpenLabs/bornomala/releases/latest)
+* **Local Installer Build Path:** `target/installer/Bornomala-Setup-v1.1.1.exe`
 * **Custom Animated Setup Wizard:** Modern UI with smooth lazy animations, step-by-step guidance, and professional Terms & Conditions ([`TERMS.md`](TERMS.md)).
 * **10 Preloaded Government, Classic & Artistic Fonts:**
   1. `Nikosh.ttf` (Government Unicode Standard)
@@ -166,6 +180,7 @@ scripts\disable_autostart.bat
 ---
 
 ## Support & Community
+* **Microsoft Store:** [Bornomala on Microsoft Store](https://apps.microsoft.com/detail/9mvfpwg3sjfd)
 * **Organization:** [Ruposhi Open Labs](https://github.com/RuposhiOpenLabs)
 * **Lead Developer:** [Ryan Shelby](https://github.com/MdSagorMunshi/)
 * **Direct Support Email:** [ryn@disr.it](mailto:ryn@disr.it)
@@ -176,6 +191,7 @@ scripts\disable_autostart.bat
 ## Documentation
 * [Architecture Overview](ARCHITECTURE.md)
 * [User Manual & Shortcuts](MANUAL.md)
+* [Privacy Policy](PRIVACY.md)
 * [Reverse Engineering Specification & Evidence](SPECIFICATION.md)
 * [Architectural Decisions Log](DECISIONS.md)
 * [Windows Verification Register](WINDOWS_VERIFICATION.md)
