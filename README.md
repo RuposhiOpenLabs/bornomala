@@ -22,7 +22,7 @@
 
 **[Get from Microsoft Store](https://apps.microsoft.com/detail/9mvfpwg3sjfd)** &nbsp;|&nbsp; **[GitHub Releases](https://github.com/RuposhiOpenLabs/bornomala/releases/latest)**
 
-[English](#english) | [বাংলা](#বাংলা) | [Architecture](ARCHITECTURE.md) | [User Manual](MANUAL.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
+[English](#english) | [বাংলা](#বাংলা) | [Wiki](WIKI.md) | [Architecture](ARCHITECTURE.md) | [User Manual](MANUAL.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
 
 **Publisher:** [Ruposhi Open Labs](https://github.com/RuposhiOpenLabs) &nbsp;|&nbsp; **Developer:** [Ryan Shelby](https://github.com/MdSagorMunshi/) &nbsp;|&nbsp; **Support:** [ryn@disr.it](mailto:ryn@disr.it)
 
@@ -189,6 +189,7 @@ scripts\disable_autostart.bat
 ---
 
 ## Documentation
+* [Project Wiki & Complete Guide](WIKI.md)
 * [Architecture Overview](ARCHITECTURE.md)
 * [User Manual & Shortcuts](MANUAL.md)
 * [Privacy Policy](PRIVACY.md)
