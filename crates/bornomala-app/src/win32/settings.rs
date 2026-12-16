@@ -50,6 +50,7 @@ const ID_EDIT_HK_SNIPPET: usize = 4052;
 const ID_EDIT_HK_BANGLISH: usize = 4054;
 const ID_EDIT_HK_DIGITS: usize = 4055;
 const ID_EDIT_CALC_TRIG: usize = 4056;
+const ID_EDIT_HK_SPELLCHECK: usize = 4057;
 const ID_CHK_AUTO_DARI: usize = 4021;
 const ID_CHK_SMART_JUKTO: usize = 4022;
 const ID_CHK_SUGGESTIONS: usize = 4023;
@@ -361,6 +362,7 @@ const TAB1_IDS: &[usize] = &[
     ID_EDIT_HK_BANGLISH,
     ID_EDIT_HK_DIGITS,
     ID_EDIT_CALC_TRIG,
+    ID_EDIT_HK_SPELLCHECK,
     ID_CHK_AUTO_DARI,
     ID_CHK_SMART_JUKTO,
     ID_CHK_SUGGESTIONS,
@@ -602,10 +604,27 @@ unsafe extern "system" fn settings_wnd_proc(
             // ==============================================================
             // TAB 0: General, Numerals, Backspace, Layouts, Per-App (Default OFF)
             // ==============================================================
+            let mut startup_checked = config.launch_on_startup;
+            let mut startup_label = "কম্পিউটার চালুর সাথে স্বয়ংক্রিয়ভাবে চালু করুন (Launch on startup)".to_string();
+            if is_msix_packaged() {
+                match msix_startup_get_state(MSIX_STARTUP_TASK_ID) {
+                    MsixStartupState::Enabled | MsixStartupState::EnabledByPolicy => {
+                        startup_checked = true;
+                    }
+                    MsixStartupState::DisabledByUser => {
+                        startup_checked = false;
+                        startup_label = "কম্পিউটার চালুর সাথে চালু করুন (Windows Startup-এ বন্ধ করা আছে)".to_string();
+                    }
+                    MsixStartupState::Disabled | MsixStartupState::DisabledByPolicy => {
+                        startup_checked = false;
+                    }
+                    MsixStartupState::Unavailable => {}
+                }
+            }
             mk_lbl(0, 24, 108, 400, 20, "১. স্টার্টআপ ও প্রারম্ভিক টাইপিং মোড:", true);
             mk_chk(28, 132, 410, "ট্রে-তে মিনিমাইজ হয়ে শুরু করুন (Start minimized in tray)", ID_CHK_START_TRAY, config.toolbar_minimized);
             mk_chk(455, 132, 210, "মোড পরিবর্তনে OSD টোস্ট", ID_CHK_MODE_OSD, config.show_mode_switch_osd);
-            mk_chk(28, 156, 420, "কম্পিউটার চালুর সাথে স্বয়ংক্রিয়ভাবে চালু করুন (Launch on startup)", ID_CHK_AUTO_START, config.launch_on_startup);
+            mk_chk(28, 156, 480, &startup_label, ID_CHK_AUTO_START, startup_checked);
             mk_chk(28, 180, 420, "স্টার্টআপ স্প্ল্যাশ স্ক্রিন দেখান (Show splash artwork)", ID_CHK_SHOW_SPLASH, config.show_splash_screen);
 
             mk_lbl(0, 28, 210, 150, 20, "ডিফল্ট মোড:", true);
@@ -744,6 +763,8 @@ unsafe extern "system" fn settings_wnd_proc(
             mk_edit(125, 310, 90, 24, ID_EDIT_HK_BANGLISH, &config.hotkey_banglish_convert, false);
             mk_lbl(1, 230, 313, 95, 20, "সংখ্যা টগল:", false);
             mk_edit(328, 310, 105, 24, ID_EDIT_HK_DIGITS, &config.hotkey_digit_convert, false);
+            mk_lbl(1, 450, 313, 95, 20, "বানান পরীক্ষা:", false);
+            mk_edit(545, 310, 105, 24, ID_EDIT_HK_SPELLCHECK, &config.hotkey_spellcheck, false);
 
             mk_lbl(1, 24, 340, 620, 18, "৩. কাস্টম ফোনেটিক শব্দ (যেমন: bng = বাংলাদেশ):", true);
             let mut rules_txt = String::new();
@@ -1226,6 +1247,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     config.hotkey_snippet_picker = get_edit_str(hwnd, ID_EDIT_HK_SNIPPET);
                     config.hotkey_banglish_convert = get_edit_str(hwnd, ID_EDIT_HK_BANGLISH);
                     config.hotkey_digit_convert = get_edit_str(hwnd, ID_EDIT_HK_DIGITS);
+                    config.hotkey_spellcheck = get_edit_str(hwnd, ID_EDIT_HK_SPELLCHECK);
                     let ctrig = get_edit_str(hwnd, ID_EDIT_CALC_TRIG);
                     if !ctrig.is_empty() {
                         config.calculator_inline_trigger = ctrig;
@@ -1275,7 +1297,21 @@ unsafe extern "system" fn settings_wnd_proc(
                     config.auto_check_updates = get_check(hwnd, ID_CHK_AUTO_UPDATE);
 
                     let _ = config.save();
-                    if !is_msix_packaged() {
+                    if is_msix_packaged() {
+                        let new_state =
+                            msix_startup_set_enabled(MSIX_STARTUP_TASK_ID, config.launch_on_startup);
+                        if config.launch_on_startup && new_state == MsixStartupState::DisabledByUser {
+                            let res = MessageBoxW(
+                                hwnd,
+                                to_wide("Windows Settings বা Task Manager থেকে এই অ্যাপটির স্টার্টআপ বন্ধ করা আছে।\n\nএখনই Windows Startup Settings খুলবেন?").as_ptr(),
+                                to_wide("Microsoft Store স্টার্টআপ অনুমতি").as_ptr(),
+                                0x0000_0024, // MB_YESNO | MB_ICONQUESTION
+                            );
+                            if res == 6 {
+                                open_windows_startup_settings();
+                            }
+                        }
+                    } else {
                         config.apply_autostart_registry();
                     }
                     WinTheme::init_from_config(&config);
@@ -1335,6 +1371,7 @@ unsafe extern "system" fn settings_wnd_proc(
                     set_edit_str(hwnd, ID_EDIT_HK_SNIPPET, &d.hotkey_snippet_picker);
                     set_edit_str(hwnd, ID_EDIT_HK_BANGLISH, &d.hotkey_banglish_convert);
                     set_edit_str(hwnd, ID_EDIT_HK_DIGITS, &d.hotkey_digit_convert);
+                    set_edit_str(hwnd, ID_EDIT_HK_SPELLCHECK, &d.hotkey_spellcheck);
                     set_edit_str(hwnd, ID_EDIT_CALC_TRIG, &d.calculator_inline_trigger);
 
                     set_check(hwnd, ID_RADIO_THEME_LIGHT, true);

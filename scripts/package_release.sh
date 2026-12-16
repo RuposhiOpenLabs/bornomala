@@ -82,22 +82,18 @@ notes = f"""# Bornomala (বর্ণমালা) v{ver}
 
 ## ✨ What's New & Improved in v{ver}
 
-### 1. Layouts, Typing Modes & Native Windows TSF COM
-- **Added Keyboard Layouts & Custom Importer:** Includes **UniJoy**, **National (Jatiya)**, and **Probhat** alongside Classic Unicode & SutonnyMJ ANSI, plus custom `.json` layout import in Settings.
-- **Native Windows TSF COM (`bornomala_tsf.dll`):** Shipped for both `x64` and `x86` (`WOW6432Node` direct COM registration) with fail-safe panic barriers and `PassThrough` coordination.
-- **Improved Per-App Auto-Switch (Opt-In):** Replaced blocking 250ms process polling and mutex re-entry with instant event-driven `SetWinEventHook` focus tracking, UWP `ApplicationFrameHost.exe` unwrapping, per-app session memory, and TSF alignment.
+### 1. Offline Bangla Productivity Tools (New in v1.2.0)
+- **Offline Bangla Spellchecker & Word Fixer (`Ctrl+Alt+S` / Converter Tab 1):** 159k+ offline dictionary FST with Bengali confusion pairs (`শ/ষ/স`, `ি/ী`, `ু/ূ`, `ন/ণ`, `ব/ভ`), inflectional suffix awareness, inline selected-text fixing (`Ctrl+Alt+S`), and `bornomala-cli spell`.
+- **Unicode Mojibake & Broken Encoding Doctor (Converter Tab 1):** 1-click auto-detection & repair (`🩺 অটো-ডিটেক্ট ও মেরামত`) for SutonnyMJ ANSI, split dependent vowels (`ে+া ➔ ো`, `ে+ৗ ➔ ৌ`), decomposed nuktas (`ড+় ➔ ড়`), visually reversed PDF pre-kars (`ি/ে/ৈ`), and duplicate hasanta, plus `bornomala-cli repair`.
+- **Juktoborno Key-Finder & Symbol Palette (`Layout Viewer` Tabs 2 & 3):** Searchable 70+ Bengali conjunct catalog showing character breakdown, phonetic hints, and active layout physical keystrokes (`UniJoy`, `Probhat`, `National`, etc.), plus categorized Bengali, currency, typography, and math symbol tiles (`bornomala-cli juk`).
 
-### 2. Smart Productivity & Conversions
-- **Smart Phonetic Word Learning v2 (`BORNMEM2`):** Time-decayed frequency + recency ranking, previous-word bigram context learning, Backspace self-correction signals, fuzzy stem matching, and encrypted atomic persistence with Settings reset control.
-- **Script-Aware Plain Kothay (`Ctrl+Alt+W`):** Converts English digits (`420` ➔ `Four Hundred Twenty`) and Bangla digits (`৪২০` ➔ `চারশত বিশ` with joined `শত`) cleanly without unnecessary currency text by default (currency words remain opt-in via Converter Tab 3 / CLI `--currency`).
-- **Inline Quick Calculator (`<expr>= + Enter`):** Evaluate math expressions inline across apps in English or Bangla digits (e.g. `125*8= + Enter` ➔ `1000`, `৪২০+৮০= + Enter` ➔ `৫০০`) including NumPad operators.
-- **Quick Inline Hotkeys:** Select text or cursor word and convert **Banglish ➔ Bangla** (`Ctrl+Alt+P`) or toggle **Digits `0-9` ⇄ `০-৯`** (`Ctrl+Alt+D`), plus **Unicode ⇄ Bijoy ANSI** (`Ctrl+Alt+R`), **Bangla Date & Snippet Picker** (`Ctrl+;`), and **Visual On-Screen Keyboard**.
-- **Converter Batch Processing & Live Stats:** Layout-preserving batch conversion across `.docx` / `.doc` / `.pdf` / `.txt` plus live word, character, sentence, and line counters.
+### 2. Microsoft Store Startup Fix & Updater UI Refresh
+- **Fixed Microsoft Store (MSIX) Auto-Startup:** Enabled `desktop:StartupTask` (`BornomalaStartupTask`) by default in `AppxManifest.xml.template` and added WinRT `Windows.ApplicationModel.StartupTask` COM interop so Store builds auto-sync and respect Windows Startup Settings cleanly.
+- **Updated Update Prompt & Post-Update Changelog:** Added a scrollable live release-notes preview & file-size badge directly inside `UpdatePromptWindow` plus refreshed v1.2.0 highlights in `ChangelogWindow`.
 
-### 3. UI Polish, Themes & Store Readiness
-- **Hover-Expandable Menus & 25 Custom SVG Icons:** Reorganized tray/toolbar menus into collapsible groups with logo-themed vector icons.
-- **Mode-Switch OSD Toast & Themes:** Click-through non-stealing pill OSD on mode switches plus Light, Dark Emerald, and High-Contrast themes with custom Win10/11 title bar chrome.
-- **Privacy & Store-Safe Detection:** Added bilingual [PRIVACY.md](https://github.com/RuposhiOpenLabs/bornomala/blob/main/PRIVACY.md) and dynamic `GetCurrentPackageFullName` Store MSIX container awareness.
+### 3. Core Typing, TSF COM & Conversions
+- **Keyboard Layouts & TSF COM (`x64`/`x86`):** Classic Unicode, SutonnyMJ ANSI, Avro-compatible Phonetic (with Smart Memory v2 `BORNMEM2`), UniJoy, National (Jatiya), Probhat, custom `.json` layout import, and event-driven Per-App Mode Switching.
+- **Inline Macros & Document Suite:** Inline quick calculator (`<expr>= + Enter`), script-aware plain `Ctrl+Alt+W` Kothay, inline Banglish (`Ctrl+Alt+P`), digit toggle (`Ctrl+Alt+D`), snippet/Bangla date picker (`Ctrl+;`), batch `.docx/.doc/.pdf/.txt` conversion, 25 custom SVG menu icons, and Dark/High-Contrast themes.
 
 ---
 

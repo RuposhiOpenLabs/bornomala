@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.0] - 2026-12-16
+
+### Release v1.2.0 — Offline Spellchecker, Unicode Doctor, Juktoborno Finder & MS Store Startup Fix
+
+#### Added
+* **Offline Bangla Spellchecker & Word Fixer (`bornomala-phonetic`, `Ctrl+Alt+S`):** Embedded 159k+ FST dictionary spellchecker handling Bengali orthographic confusion groups (`শ/ষ/স`, `ি/ী`, `ু/ূ`, `ন/ণ`, `ব/ভ`, etc.), inflectional suffixes with sandhi rejoining, Converter Tab 1 `✓ বানান পরীক্ষা` checker + 1-click auto-fix, customizable global inline hotkey (`Ctrl+Alt+S`), and `bornomala-cli spell`.
+* **Unicode Mojibake & Broken Encoding Doctor (`bornomala-engine`):** Automatic source detection & repair (`🩺 অটো-ডিটেক্ট ও মেরামত` in Converter Tab 1 & `bornomala-cli repair`) fixing legacy SutonnyMJ ANSI, split dependent vowels (`ে+া ➔ ো`, `ে+ৗ ➔ ৌ`, `অ+া ➔ আ`), decomposed nuktas (`ড+় ➔ ড়`, `ঢ+় ➔ ঢ়`, `য+় ➔ য়`), visually reversed PDF pre-base kars (`ি/ে/ৈ` before consonant clusters), and duplicate hasanta/ZWJ sequences.
+* **Juktoborno Key-Finder & Symbol Palette (`LayoutViewerWindow`, `bornomala-cli juk`):** Upgraded Layout Viewer with `🧩 যুক্তবর্ণ খুঁজুন` (70+ conjuncts, component breakdown, phonetic hints, dynamic key sequences for UniJoy/Probhat/National, insert/copy) and `🔣 প্রতীক ও চিহ্ন` (Bangla/Currency, Typography, Math symbol tiles), plus Tray/Toolbar Tools menu shortcut.
+* **Live Release Notes in Update Prompt (`updater.rs` & `changelog.rs`):** Expanded `UpdatePromptWindow` with a scrollable release-notes preview & file-size badge before downloading, and updated `ChangelogWindow` with v1.2.0 highlights.
+
+#### Fixed
+* **Microsoft Store (MSIX) Auto-Startup:** Changed `BornomalaStartupTask` from `Enabled="false"` to `Enabled="true"` in `msix/AppxManifest.xml.template` and implemented dependency-free WinRT `Windows.ApplicationModel.StartupTask` COM interop (`RoGetActivationFactory`, `IStartupTaskStatics::GetAsync`, `RequestEnableAsync`, `Disable`, `State`) in `win32/api.rs`, `win32/mod.rs`, and `win32/settings.rs` so Store installs automatically start at login, sync live state in Settings, and offer direct access to Windows Startup Settings if `DisabledByUser`.
+
+---
+
 ## [1.1.1] - 2026-12-02
 
 ### Release v1.1.1 — Self-Updater Fix, Download Size Progress & Dialog Button Polish

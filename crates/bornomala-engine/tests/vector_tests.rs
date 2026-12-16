@@ -421,3 +421,40 @@ fn test_mode_toggle_hotkeys_return_to_default_pass_through() {
     assert!(action6.consumed);
     assert_eq!(engine.active_scheme(), InputScheme::PassThrough);
 }
+
+#[test]
+fn test_spellcheck_repair_and_juktoborno_end_to_end() {
+    use bornomala_engine::{
+        filter_juktobornos, filter_symbols, format_key_sequence_for_layout, symbol_palette,
+        BanglaConverter, BanglaSpellchecker, LayoutRegistry, SymbolCategory, TextEncodingSource,
+    };
+
+    // 1. Offline Bangla spellchecker
+    let checker = BanglaSpellchecker::new();
+    let report = checker.check_text("আমার সোনার বাংলা মানুষগুলো পরিক্ষা", 5);
+    assert_eq!(report.total_bangla_words, 5);
+    assert!(report.misspelled.iter().any(|m| m.word == "পরিক্ষা"));
+    let (fixed, cnt) = checker.fix_text_inline("পরিক্ষা").expect("should fix");
+    assert_eq!(cnt, 1);
+    assert_eq!(fixed, "পরীক্ষা");
+
+    // 2. Mojibake & Broken Encoding Doctor
+    let conv = BanglaConverter::new();
+    let broken_pdf = "\u{09BF}\u{0995}\u{09A4}\u{09BE}\u{09AC} \u{0995}\u{09C7}\u{09BE} \u{09A1}\u{09BC}";
+    let repaired = conv.detect_and_repair_text(broken_pdf);
+    assert_eq!(repaired.source, TextEncodingSource::UnicodeRepaired);
+    assert_eq!(repaired.output, "কিতাব কো ড়");
+
+    let bijoy = conv.detect_and_repair_text("Avgvi †mvbvi evsjv");
+    assert_eq!(bijoy.source, TextEncodingSource::SutonnyAnsi);
+    assert_eq!(bijoy.output, "আমার সোনার বাংলা");
+
+    // 3. Juktoborno key-finder & symbol palette
+    let layouts = LayoutRegistry::available_unicode_layouts();
+    let unijoy = layouts.iter().find(|l| l.metadata.id == "unijoy").unwrap();
+    let juk_hits = filter_juktobornos("ক্ষ");
+    assert!(!juk_hits.is_empty());
+    assert_eq!(format_key_sequence_for_layout(unijoy, "ক্ষ"), "J + G + Shift+N");
+    assert!(symbol_palette().len() >= 30);
+    assert!(!filter_symbols(Some(SymbolCategory::Math), "multiply").is_empty());
+}

@@ -248,7 +248,18 @@ pub fn run_app(converter_only: bool, _startup_mode: bool, post_update: bool) {
         // 6. Clean up any transient updater artifacts or .old files left after in-place upgrades
         cleanup_stale_update_artifacts();
 
-        // 7. Start asynchronous background GitHub update check if enabled (skipped in Store MSIX builds)
+        // 7. Synchronize Microsoft Store MSIX StartupTask state if packaged & launch_on_startup is enabled
+        //    (Upgrades from v1.1.1 where manifest had Enabled="false" stay Disabled until requested).
+        if is_msix_packaged() && cfg.launch_on_startup {
+            std::thread::spawn(|| {
+                let st = api::msix_startup_get_state(api::MSIX_STARTUP_TASK_ID);
+                if st == api::MsixStartupState::Disabled {
+                    let _ = api::msix_startup_set_enabled(api::MSIX_STARTUP_TASK_ID, true);
+                }
+            });
+        }
+
+        // 8. Start asynchronous background GitHub update check if enabled (skipped in Store MSIX builds)
         if cfg.auto_check_updates && !is_msix_packaged() {
             updater::init_update_checker(env!("CARGO_PKG_VERSION"));
         }

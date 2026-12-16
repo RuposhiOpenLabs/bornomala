@@ -17,7 +17,7 @@ use bornomala_engine::doc_converter::{
 use bornomala_engine::{
     amount_to_bangla_words, amount_to_english_words, compute_text_stats, convert_digits_smart,
     number_to_bangla_words, number_to_english_words, parse_numeric_amount, AppConfig,
-    BornomalaEngine, InputScheme,
+    BanglaSpellchecker, BornomalaEngine, InputScheme, TextEncodingSource,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +53,8 @@ const IDC_BTN_BANGLISH: usize = 208;
 const IDC_BTN_DIGITS: usize = 209;
 const IDC_LBL_U_STATS: usize = 210;
 const IDC_LBL_A_STATS: usize = 211;
+const IDC_BTN_AUTO_REPAIR: usize = 212;
+const IDC_BTN_SPELLCHECK: usize = 213;
 
 // Document & Batch conversion IDs
 const IDC_DOC_SRC_LBL: usize = 401;
@@ -116,6 +118,8 @@ static mut BTN_COPY_A_HWND: HWND = 0;
 static mut BTN_CLEAR_HWND: HWND = 0;
 static mut BTN_BANGLISH_HWND: HWND = 0;
 static mut BTN_DIGITS_HWND: HWND = 0;
+static mut BTN_REPAIR_HWND: HWND = 0;
+static mut BTN_SPELL_HWND: HWND = 0;
 static mut LBL_U_HWND: HWND = 0;
 static mut LBL_A_HWND: HWND = 0;
 static mut LBL_U_STATS_HWND: HWND = 0;
@@ -422,11 +426,11 @@ unsafe extern "system" fn converter_wnd_proc(
             let lbl_u = CreateWindowExW(
                 0,
                 static_cls.as_ptr(),
-                to_wide("ইউনিকোড বাংলা টেক্সট (ওয়েবসাইট, অফিস, ব্রাউজার, সামাজিক মাধ্যম):").as_ptr(),
+                to_wide("ইউনিকোড বাংলা টেক্সট (ওয়েব, অফিস, সামাজিক মাধ্যম):").as_ptr(),
                 WS_CHILD | WS_VISIBLE,
                 20,
                 124,
-                600,
+                340,
                 20,
                 hwnd,
                 IDC_LBL_U,
@@ -435,6 +439,40 @@ unsafe extern "system" fn converter_wnd_proc(
             );
             SendMessageW(lbl_u, WM_SETFONT, FONT_LABEL_BOLD as WPARAM, 1);
             LBL_U_HWND = lbl_u;
+
+            let btn_repair = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("🩺 অটো-ডিটেক্ট ও মেরামত").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                366,
+                120,
+                164,
+                26,
+                hwnd,
+                IDC_BTN_AUTO_REPAIR,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_repair, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            BTN_REPAIR_HWND = btn_repair;
+
+            let btn_spell = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                to_wide("✓ বানান পরীক্ষা").as_ptr(),
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                536,
+                120,
+                128,
+                26,
+                hwnd,
+                IDC_BTN_SPELLCHECK,
+                hinst,
+                std::ptr::null_mut(),
+            );
+            SendMessageW(btn_spell, WM_SETFONT, FONT_BTN as WPARAM, 1);
+            BTN_SPELL_HWND = btn_spell;
 
             let btn_copy_u = CreateWindowExW(
                 0,
@@ -1488,6 +1526,105 @@ unsafe extern "system" fn converter_wnd_proc(
                     );
                 }
 
+                IDC_BTN_AUTO_REPAIR => {
+                    let mut src_text = get_edit_text(EDIT_U_HWND);
+                    if src_text.trim().is_empty() {
+                        src_text = get_edit_text(EDIT_A_HWND);
+                    }
+                    let conv = BanglaConverter::new();
+                    let report = conv.detect_and_repair_text(&src_text);
+                    if report.source == TextEncodingSource::EmptyOrAscii {
+                        SetWindowTextW(
+                            STATUS_HWND,
+                            to_wide("মেরামতের মতো ভাঙা বাংলা ইউনিকোড বা Bijoy ANSI পাওয়া যায়নি।").as_ptr(),
+                        );
+                    } else if report.source == TextEncodingSource::UnicodeClean {
+                        SetWindowTextW(
+                            STATUS_HWND,
+                            to_wide("✓ টেক্সট ইতিমধ্যেই সঠিক ইউনিকোড বাংলায় রয়েছে।").as_ptr(),
+                        );
+                    } else {
+                        set_edit_text(EDIT_U_HWND, &report.output);
+                        update_text_stats();
+                        let summary = if report.issues_fixed.is_empty() {
+                            "ভাঙা বাংলা এনকোডিং মেরামত সম্পন্ন হয়েছে।".to_string()
+                        } else {
+                            format!("✓ মেরামত সম্পন্ন: {}", report.issues_fixed.join(" • "))
+                        };
+                        SetWindowTextW(STATUS_HWND, to_wide(&summary).as_ptr());
+                    }
+                }
+
+                IDC_BTN_SPELLCHECK => {
+                    let unicode_text = get_edit_text(EDIT_U_HWND);
+                    if unicode_text.trim().is_empty() {
+                        SetWindowTextW(
+                            STATUS_HWND,
+                            to_wide("বানান পরীক্ষার জন্য উপরের ইউনিকোড বক্সে বাংলা টেক্সট লিখুন বা পেস্ট করুন।").as_ptr(),
+                        );
+                        return 0;
+                    }
+                    let checker = BanglaSpellchecker::new();
+                    let report = checker.check_text(&unicode_text, 4);
+                    if report.misspelled.is_empty() {
+                        let status = format!(
+                            "✓ বানান পরীক্ষা সম্পন্ন: {}টি বাংলা শব্দের মধ্যে কোনো ভুল পাওয়া যায়নি।",
+                            report.total_bangla_words
+                        );
+                        SetWindowTextW(STATUS_HWND, to_wide(&status).as_ptr());
+                        MessageBoxW(
+                            hwnd,
+                            to_wide(&status).as_ptr(),
+                            to_wide("বাংলা বানান পরীক্ষক").as_ptr(),
+                            0x0000_0040, // MB_OK | MB_ICONINFORMATION
+                        );
+                    } else {
+                        let mut msg = format!(
+                            "মোট {}টি শব্দে সম্ভাব্য বানান ত্রুটি পাওয়া গেছে:\n\n",
+                            report.misspelled.len()
+                        );
+                        for m in report.misspelled.iter().take(10) {
+                            let sug_txt = if m.suggestions.is_empty() {
+                                "(অভিধানে প্রস্তাবনা নেই)".to_string()
+                            } else {
+                                m.suggestions.join(", ")
+                            };
+                            msg.push_str(&format!("• {}  ➔  {}\n", m.word, sug_txt));
+                        }
+                        if report.misspelled.len() > 10 {
+                            msg.push_str(&format!("\n... এবং আরও {}টি শব্দ।\n", report.misspelled.len() - 10));
+                        }
+                        if let Some((fixed, count)) = checker.fix_text_inline(&unicode_text) {
+                            msg.push_str(&format!(
+                                "\nসবচেয়ে উপযুক্ত {}টি সংশোধন স্বয়ংক্রিয়ভাবে প্রয়োগ করবেন?",
+                                count
+                            ));
+                            let res = MessageBoxW(
+                                hwnd,
+                                to_wide(&msg).as_ptr(),
+                                to_wide("বাংলা বানান পরীক্ষক").as_ptr(),
+                                0x0000_0024, // MB_YESNO | MB_ICONQUESTION
+                            );
+                            if res == 6 { // IDYES
+                                set_edit_text(EDIT_U_HWND, &fixed);
+                                update_text_stats();
+                                let st = format!("✓ {}টি শব্দের বানান স্বয়ংক্রিয়ভাবে ঠিক করা হয়েছে।", count);
+                                SetWindowTextW(STATUS_HWND, to_wide(&st).as_ptr());
+                            } else {
+                                let st = format!("বানান পরীক্ষা: {}টি শব্দের জন্য পরামর্শ পাওয়া গেছে।", report.misspelled.len());
+                                SetWindowTextW(STATUS_HWND, to_wide(&st).as_ptr());
+                            }
+                        } else {
+                            MessageBoxW(
+                                hwnd,
+                                to_wide(&msg).as_ptr(),
+                                to_wide("বাংলা বানান পরীক্ষক").as_ptr(),
+                                0x0000_0040, // MB_OK | MB_ICONINFORMATION
+                            );
+                        }
+                    }
+                }
+
                 IDC_BTN_COPY_U => {
                     let text = get_edit_text(EDIT_U_HWND);
                     set_clipboard_text(hwnd, &text);
@@ -1861,6 +1998,8 @@ unsafe fn switch_tab(tab: usize) {
 
     // Text controls
     ShowWindow(LBL_U_HWND, show_text);
+    ShowWindow(BTN_REPAIR_HWND, show_text);
+    ShowWindow(BTN_SPELL_HWND, show_text);
     ShowWindow(BTN_COPY_U_HWND, show_text);
     ShowWindow(EDIT_U_HWND, show_text);
     ShowWindow(LBL_U_STATS_HWND, show_text);

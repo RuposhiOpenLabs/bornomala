@@ -11,6 +11,7 @@ pub mod engine;
 pub mod fst_tree;
 pub mod memory;
 pub mod rules;
+pub mod spellcheck;
 pub mod suffix;
 
 pub use autocorrect::{AutocorrectMatch, AutocorrectTable};
@@ -22,4 +23,5 @@ pub use engine::{
 };
 pub use memory::CandidateMemory;
 pub use rules::{AvroRules, MatchRule, PatternRule, PhoneticPattern};
+pub use spellcheck::{normalize_bangla_word, BanglaSpellchecker, MisspelledWord, SpellcheckReport};
 pub use suffix::SuffixTable;

@@ -55,7 +55,7 @@
           EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask
             TaskId="BornomalaStartupTask"
-            Enabled="false"
+            Enabled="true"
             DisplayName="Bornomala" />
         </desktop:Extension>
 

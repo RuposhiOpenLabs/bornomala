@@ -6,8 +6,8 @@
 use super::api::*;
 use super::toolbar::FloatingToolbar;
 use bornomala_engine::{
-    convert_digits_smart, number_to_words_auto, AppConfig, BanglaConverter, BornomalaEngine,
-    InputScheme, KeyEvent, TextEdit,
+    convert_digits_smart, number_to_words_auto, AppConfig, BanglaConverter, BanglaSpellchecker,
+    BornomalaEngine, InputScheme, KeyEvent, TextEdit,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -23,6 +23,7 @@ const ID_HOTKEY_KOTHAY_INLINE: i32 = 8;
 const ID_HOTKEY_SNIPPET_PICKER: i32 = 9;
 const ID_HOTKEY_BANGLISH_CONVERT: i32 = 10;
 const ID_HOTKEY_DIGIT_CONVERT: i32 = 11;
+const ID_HOTKEY_SPELLCHECK: i32 = 12;
 pub const TIMER_ID_PER_APP_WATCH: usize = 9001;
 
 fn parse_hotkey_str(s: &str) -> Option<(u32, u32)> {
@@ -244,12 +245,18 @@ impl KeyboardHook {
                 MOD_CONTROL | MOD_ALT,
                 'D' as u32,
             );
+            reg(
+                ID_HOTKEY_SPELLCHECK,
+                &cfg.hotkey_spellcheck,
+                MOD_CONTROL | MOD_ALT,
+                'S' as u32,
+            );
         }
     }
 
     pub fn reload_config(hwnd: HWND) {
         unsafe {
-            for id in 1..=11 {
+            for id in 1..=12 {
                 UnregisterHotKey(hwnd, id);
             }
 
@@ -390,6 +397,11 @@ impl KeyboardHook {
             ID_HOTKEY_DIGIT_CONVERT => {
                 Self::cancel_active_composition();
                 spawn_inline_digit_convert();
+                return;
+            }
+            ID_HOTKEY_SPELLCHECK => {
+                Self::cancel_active_composition();
+                spawn_inline_spellcheck();
                 return;
             }
             ID_HOTKEY_SNIPPET_PICKER => {
@@ -1133,6 +1145,16 @@ fn spawn_inline_digit_convert() {
         } else {
             Some((converted, "Toggle Digits"))
         }
+    });
+}
+
+fn spawn_inline_spellcheck() {
+    spawn_clipboard_transform_hotkey(true, |selected| {
+        let checker = BanglaSpellchecker::new();
+        checker
+            .fix_text_inline(selected)
+            .filter(|(fixed, _)| fixed != selected)
+            .map(|(fixed, _)| (fixed, "Spellcheck Fixed"))
     });
 }
 

@@ -131,8 +131,8 @@ cargo run -p bornomala-cli -- date 2026 12 16
 </a>
 
 * **Official Microsoft Store (Recommended):** [Download Bornomala on Microsoft Store](https://apps.microsoft.com/detail/9mvfpwg3sjfd) (automatic Store updates)
-* **GitHub Releases (Setup & Portable ZIP):** [Latest Release (`v1.1.1`)](https://github.com/RuposhiOpenLabs/bornomala/releases/latest)
-* **Local Installer Build Path:** `target/installer/Bornomala-Setup-v1.1.1.exe`
+* **GitHub Releases (Setup & Portable ZIP):** [Latest Release (`v1.2.0`)](https://github.com/RuposhiOpenLabs/bornomala/releases/latest)
+* **Local Installer Build Path:** `target/installer/Bornomala-Setup-v1.2.0.exe`
 * **Custom Animated Setup Wizard:** Modern UI with smooth lazy animations, step-by-step guidance, and professional Terms & Conditions ([`TERMS.md`](TERMS.md)).
 * **10 Preloaded Government, Classic & Artistic Fonts:**
   1. `Nikosh.ttf` (Government Unicode Standard)

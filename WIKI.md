@@ -38,11 +38,11 @@
 | Channel | Best For | Auto-Updates | Package |
 | --- | --- | --- | --- |
 | **Microsoft Store (Official)** | Everyday Windows 10/11 users wanting Store delivery & automatic updates | Managed by Microsoft Store | [apps.microsoft.com/detail/9mvfpwg3sjfd](https://apps.microsoft.com/detail/9mvfpwg3sjfd) |
-| **Windows Setup Installer (`.exe`)** | System-wide install (`C:\Program Files\Bornomala`), x64/x86 TSF COM registration, 10 system fonts | Built-in signed GitHub Updater (`Ed25519` + `SHA-256`) | [GitHub Releases](https://github.com/RuposhiOpenLabs/bornomala/releases/latest) (`Bornomala-Setup-v1.1.1.exe`) |
-| **Portable Archive (`.zip`)** | USB / zero-installer usage or manual per-user `HKCU` registration | Manual / Download new ZIP | `Bornomala-v1.1.1-portable-windows-x64.zip` |
+| **Windows Setup Installer (`.exe`)** | System-wide install (`C:\Program Files\Bornomala`), x64/x86 TSF COM registration, 10 system fonts | Built-in signed GitHub Updater (`Ed25519` + `SHA-256`) | [GitHub Releases](https://github.com/RuposhiOpenLabs/bornomala/releases/latest) (`Bornomala-Setup-v1.2.0.exe`) |
+| **Portable Archive (`.zip`)** | USB / zero-installer usage or manual per-user `HKCU` registration | Manual / Download new ZIP | `Bornomala-v1.2.0-portable-windows-x64.zip` |
 
 > [!NOTE]
-> When running inside a Microsoft Store MSIX container, `is_msix_packaged()` (`GetCurrentPackageFullName` in `crates/bornomala-app/src/win32/api.rs`) automatically disables external GitHub self-update checks so updates are handled exclusively through the Microsoft Store.
+> When running inside a Microsoft Store MSIX container, `is_msix_packaged()` (`GetCurrentPackageFullName` in `crates/bornomala-app/src/win32/api.rs`) automatically disables external GitHub self-update checks so updates are handled exclusively through the Microsoft Store, and synchronizes **Launch on startup** via the WinRT `Windows.ApplicationModel.StartupTask` API (`BornomalaStartupTask`).
 
 ### 10 Preloaded Bangla Fonts
 1. `Nikosh.ttf`
@@ -205,6 +205,11 @@ cargo run -p bornomala-cli -- amount --currency 125000.75
 # Digit conversion & Revised Bangla Date
 cargo run -p bornomala-cli -- digits --to-bangla "2026"
 cargo run -p bornomala-cli -- date 2026-12-16
+
+# Offline spellcheck, broken encoding repair, & Juktoborno lookup (v1.2.0+)
+cargo run -p bornomala-cli -- spell --fix "আমার সোনার বাংলা পরিক্ষা"
+cargo run -p bornomala-cli -- repair "Avgvi †mvbvi evsjv"
+cargo run -p bornomala-cli -- juk --layout unijoy "ক্ষ"
 
 # Preloaded fonts & simulated keystrokes
 cargo run -p bornomala-cli -- fonts list

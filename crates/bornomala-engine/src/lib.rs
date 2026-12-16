@@ -4,11 +4,15 @@ pub mod conveniences;
 pub mod converter;
 pub mod doc_converter;
 pub mod events;
+pub mod juktoborno;
 pub mod layout;
 pub mod phonetic;
 pub mod unicode_engine;
 
 pub use ansi_engine::AnsiClassicEngine;
+pub use bornomala_phonetic::{
+    normalize_bangla_word, BanglaSpellchecker, MisspelledWord, SpellcheckReport,
+};
 pub use config::{AppConfig, CustomRule};
 pub use conveniences::{
     amount_to_bangla_words, amount_to_english_words, compute_text_stats, convert_digits,
@@ -19,12 +23,16 @@ pub use conveniences::{
     FontInstallScope, NumberScript, PreloadedFont, SnippetEntry, StartupOptions, TextExpander,
     TextStats, DEFAULT_SPLASH_DURATION_MS, PRELOADED_FONTS, REGISTRY_RUN_KEY, REGISTRY_VALUE_NAME,
 };
-pub use converter::BanglaConverter;
+pub use converter::{BanglaConverter, TextEncodingSource, TextRepairReport};
 pub use doc_converter::{
     convert_batch, convert_file, default_output_path, discover_convertible_files,
     ConversionDirection, ConversionReport, DocConvertError, DocumentFormat,
 };
 pub use events::{BackspaceMode, EngineAction, InputScheme, KeyEvent, Suggestion, TextEdit};
+pub use juktoborno::{
+    filter_juktobornos, filter_symbols, format_key_sequence_for_layout, juktoborno_catalog,
+    symbol_palette, JuktobornoEntry, SymbolCategory, SymbolEntry,
+};
 pub use layout::{
     load_default_ansi_layout, load_default_unicode_layout, LayoutDefinition, LayoutRegistry,
 };

@@ -149,6 +149,27 @@ impl ConverterTables {
     }
 }
 
+/// Source encoding detected by `BanglaConverter::detect_and_repair_text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEncodingSource {
+    /// Text was already canonical Unicode Bangla with no repair needed.
+    UnicodeClean,
+    /// Text was Unicode Bangla with broken sequences (split kar, NFD nukta, reversed kar, etc.) that were fixed.
+    UnicodeRepaired,
+    /// Text was legacy Bijoy/SutonnyMJ ANSI and converted to canonical Unicode Bangla.
+    SutonnyAnsi,
+    /// Text contains neither Unicode Bangla nor recognized SutonnyMJ ANSI.
+    EmptyOrAscii,
+}
+
+/// Result of auto-detecting and repairing broken Bangla encoding or mojibake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextRepairReport {
+    pub source: TextEncodingSource,
+    pub output: String,
+    pub issues_fixed: Vec<String>,
+}
+
 /// Bidirectional Unicode <-> ANSI (SutonnyMJ) Converter.
 #[derive(Debug, Clone, Default)]
 pub struct BanglaConverter {
@@ -459,6 +480,176 @@ impl BanglaConverter {
             .replace("\u{09AF}\u{09BC}", "\u{09DF}")
     }
 
+    /// Repairs common broken Unicode Bangla issues from PDFs, macOS NFD, or OCR:
+    /// - Split dependent vowels (`ে+া -> ো`, `ে+ৗ -> ৌ`)
+    /// - Broken vowel `অ+া -> আ`
+    /// - Decomposed nukta consonants (`ড+় -> ড়`, `ঢ+় -> ঢ়`, `য+় -> য়`)
+    /// - Visually reversed pre-base vowel signs (`ি/ে/ৈ` appearing before consonant clusters)
+    /// - Duplicate hasanta (`্্ -> ্`) and stray consecutive/trailing ZWJ/ZWNJ
+    pub fn repair_broken_unicode(&self, text: &str) -> (String, Vec<String>) {
+        if text.is_empty() {
+            return (String::new(), Vec::new());
+        }
+        let mut issues = Vec::new();
+        // 1. Canonicalize Unicode and immediately preserve composed nukta letters (`ড়/ঢ়/য়`),
+        //    since Unicode NFC decomposes them to `<base> + ়`.
+        let mut current: String = text
+            .nfc()
+            .collect::<String>()
+            .replace("\u{09A1}\u{09BC}", "\u{09DC}")
+            .replace("\u{09A2}\u{09BC}", "\u{09DD}")
+            .replace("\u{09AF}\u{09BC}", "\u{09DF}");
+
+        if current != text {
+            let had_split_nukta = text.contains("\u{09A1}\u{09BC}")
+                || text.contains("\u{09A2}\u{09BC}")
+                || text.contains("\u{09AF}\u{09BC}");
+            if had_split_nukta {
+                issues.push("Merged decomposed nukta letters (ড়/ঢ়/য়)".to_string());
+            } else {
+                issues.push("Normalized Unicode composition".to_string());
+            }
+        }
+
+        // 2. Reorder visually reversed pre-base vowel signs (`ি`, `ে`, `ৈ`) preceding a consonant cluster
+        let reordered = Self::fix_visual_pre_kars(&current);
+        if reordered != current {
+            issues.push("Reordered visually reversed pre-base vowel signs (ি/ে/ৈ)".to_string());
+            current = reordered;
+        }
+
+        // 3. Merge split dependent vowels (`ে + া -> ো`, `ে + ৗ -> ৌ`) and `অ + া -> আ`
+        let split_kar_fixed = current
+            .replace("\u{09C7}\u{09BE}", "\u{09CB}")
+            .replace("\u{09C7}\u{09D7}", "\u{09CC}")
+            .replace("\u{0985}\u{09BE}", "\u{0986}");
+        if split_kar_fixed != current {
+            issues.push("Merged split vowel signs (ো/ৌ/আ)".to_string());
+            current = split_kar_fixed;
+        }
+
+        // 4. Remove duplicate hasanta and redundant consecutive ZWJ/ZWNJ
+        let mut dedup = current.clone();
+        while dedup.contains("\u{09CD}\u{09CD}") {
+            dedup = dedup.replace("\u{09CD}\u{09CD}", "\u{09CD}");
+        }
+        while dedup.contains("\u{200D}\u{200D}") {
+            dedup = dedup.replace("\u{200D}\u{200D}", "\u{200D}");
+        }
+        while dedup.contains("\u{200C}\u{200C}") {
+            dedup = dedup.replace("\u{200C}\u{200C}", "\u{200C}");
+        }
+        if dedup != current {
+            issues.push("Cleaned duplicate hasanta or zero-width joiners".to_string());
+            current = dedup;
+        }
+
+        (current, issues)
+    }
+
+    /// Auto-detects legacy SutonnyMJ ANSI vs broken Unicode Bangla vs clean text and repairs it.
+    pub fn detect_and_repair_text(&self, text: &str) -> TextRepairReport {
+        if text.is_empty() {
+            return TextRepairReport {
+                source: TextEncodingSource::EmptyOrAscii,
+                output: String::new(),
+                issues_fixed: Vec::new(),
+            };
+        }
+
+        if Self::is_ansi_bijoy_text(text) {
+            let unicode = self.ansi_to_unicode(text);
+            let (repaired, mut issues) = self.repair_broken_unicode(&unicode);
+            issues.insert(
+                0,
+                "Converted legacy Bijoy (SutonnyMJ) ANSI to Unicode Bangla".to_string(),
+            );
+            return TextRepairReport {
+                source: TextEncodingSource::SutonnyAnsi,
+                output: repaired,
+                issues_fixed: issues,
+            };
+        }
+
+        let has_bangla = text.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c));
+        if !has_bangla {
+            return TextRepairReport {
+                source: TextEncodingSource::EmptyOrAscii,
+                output: text.to_string(),
+                issues_fixed: Vec::new(),
+            };
+        }
+
+        let (repaired, issues) = self.repair_broken_unicode(text);
+        let source = if issues.is_empty() && repaired == text {
+            TextEncodingSource::UnicodeClean
+        } else {
+            TextEncodingSource::UnicodeRepaired
+        };
+        TextRepairReport {
+            source,
+            output: repaired,
+            issues_fixed: issues,
+        }
+    }
+
+    fn is_pre_base_kar(c: char) -> bool {
+        matches!(c, '\u{09BF}' | '\u{09C7}' | '\u{09C8}')
+    }
+
+    fn is_consonant_char(c: char) -> bool {
+        crate::unicode_engine::is_bangla_consonant(c) || matches!(c, '\u{09DC}' | '\u{09DD}' | '\u{09DF}')
+    }
+
+    /// Reorders pre-base kars (`ি`, `ে`, `ৈ`) that appear illegally *before* a consonant
+    /// (not preceded by a consonant/hasanta), moving them right after the full consonant cluster.
+    fn fix_visual_pre_kars(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            let prev_is_consonant_or_joiner = i > 0
+                && (Self::is_consonant_char(chars[i - 1])
+                    || matches!(chars[i - 1], '\u{09CD}' | '\u{09BC}' | '\u{200D}'));
+            if Self::is_pre_base_kar(c)
+                && !prev_is_consonant_or_joiner
+                && i + 1 < chars.len()
+                && Self::is_consonant_char(chars[i + 1])
+            {
+                // Advance across base consonant + optional nukta + (hasanta [zwj] consonant)*
+                let mut end = i + 2;
+                if end < chars.len() && chars[end] == '\u{09BC}' {
+                    end += 1;
+                }
+                while end + 1 < chars.len() && chars[end] == '\u{09CD}' {
+                    let next_c_idx = if end + 2 < chars.len() && chars[end + 1] == '\u{200D}' {
+                        end + 2
+                    } else {
+                        end + 1
+                    };
+                    if Self::is_consonant_char(chars[next_c_idx]) {
+                        end = next_c_idx + 1;
+                        if end < chars.len() && chars[end] == '\u{09BC}' {
+                            end += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                for ch in &chars[(i + 1)..end] {
+                    out.push(*ch);
+                }
+                out.push(c);
+                i = end;
+                continue;
+            }
+            out.push(c);
+            i += 1;
+        }
+        out
+    }
+
     fn decode_ansi_cluster(&self, ansi: &str) -> String {
         if let Some(u) = self.tables.ansi_to_conjunct.get(ansi) {
             return u.clone();
@@ -479,5 +670,52 @@ impl BanglaConverter {
             idx += 1;
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_repair_broken_unicode_splits_and_visual_pre_kars() {
+        let conv = BanglaConverter::new();
+
+        // Split o-kar / ou-kar + decomposed nukta + অা
+        let broken = "\u{0995}\u{09C7}\u{09BE} \u{09AC}\u{09C7}\u{09D7} \u{09A1}\u{09BC} \u{0985}\u{09BE}\u{09AE}\u{09BF}";
+        let report = conv.detect_and_repair_text(broken);
+        assert_eq!(report.source, TextEncodingSource::UnicodeRepaired);
+        assert_eq!(report.output, "কো বৌ ড় আমি");
+        assert!(!report.issues_fixed.is_empty());
+
+        // Reversed PDF pre-kar before single consonant and consonant cluster: `ি` before `ক`, `ে` before `প্র`+`া`
+        let pdf_broken = "\u{09BF}\u{0995}\u{09A4}\u{09BE}\u{09AC} \u{09C7}\u{09AA}\u{09CD}\u{09B0}\u{09BE}\u{09AE}";
+        let report2 = conv.detect_and_repair_text(pdf_broken);
+        assert_eq!(report2.source, TextEncodingSource::UnicodeRepaired);
+        assert_eq!(report2.output, "কিতাব প্রোম");
+
+        // Duplicate hasanta
+        let dup_hasanta = "ক\u{09CD}\u{09CD}ষ";
+        let report3 = conv.detect_and_repair_text(dup_hasanta);
+        assert_eq!(report3.output, "ক্ষ");
+    }
+
+    #[test]
+    fn test_detect_and_repair_ansi_and_clean_unicode() {
+        let conv = BanglaConverter::new();
+        let clean = "আমার সোনার বাংলা বাড়ি পড়া";
+        let r_clean = conv.detect_and_repair_text(clean);
+        assert_eq!(r_clean.source, TextEncodingSource::UnicodeClean);
+        assert_eq!(r_clean.output, clean);
+
+        let ansi = "Avgvi †mvbvi evsjv";
+        let r_ansi = conv.detect_and_repair_text(ansi);
+        assert_eq!(r_ansi.source, TextEncodingSource::SutonnyAnsi);
+        assert_eq!(r_ansi.output, "আমার সোনার বাংলা");
+
+        let ascii = "Hello world 123";
+        let r_ascii = conv.detect_and_repair_text(ascii);
+        assert_eq!(r_ascii.source, TextEncodingSource::EmptyOrAscii);
+        assert_eq!(r_ascii.output, ascii);
     }
 }

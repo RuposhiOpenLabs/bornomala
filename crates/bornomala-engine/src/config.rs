@@ -53,6 +53,10 @@ fn default_hotkey_digit_convert() -> String {
     "Ctrl+Alt+D".to_string()
 }
 
+fn default_hotkey_spellcheck() -> String {
+    "Ctrl+Alt+S".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomRule {
     pub trigger: String,
@@ -109,6 +113,9 @@ pub struct AppConfig {
 
     #[serde(default = "default_hotkey_digit_convert")]
     pub hotkey_digit_convert: String,
+
+    #[serde(default = "default_hotkey_spellcheck")]
+    pub hotkey_spellcheck: String,
 
     // ------------------------------------------------------------------------
     // 3. Typing Rules & Features
@@ -195,6 +202,7 @@ impl Default for AppConfig {
             hotkey_snippet_picker: default_hotkey_snippet_picker(),
             hotkey_banglish_convert: default_hotkey_banglish_convert(),
             hotkey_digit_convert: default_hotkey_digit_convert(),
+            hotkey_spellcheck: default_hotkey_spellcheck(),
 
             auto_dari: true,
             smart_juktoborno: true,

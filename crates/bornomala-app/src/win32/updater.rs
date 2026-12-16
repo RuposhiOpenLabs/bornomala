@@ -342,6 +342,64 @@ where
 const BTN_UPDATE_NOW: usize = 1001;
 const BTN_LATER: usize = 1002;
 const BTN_SKIP: usize = 1003;
+const EDIT_PROMPT_NOTES: usize = 1004;
+
+pub(crate) fn format_asset_size_label(bytes: u64) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", (bytes as f64) / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", (bytes / 1024).max(1))
+    }
+}
+
+pub(crate) fn format_release_notes_preview(notes: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in notes.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("BORNOMALA_SHA256:")
+            || trimmed.starts_with("BORNOMALA_SIG:")
+            || trimmed.starts_with("| Asset")
+            || trimmed.starts_with("| ---")
+            || trimmed.starts_with("| `")
+            || trimmed == "---"
+        {
+            continue;
+        }
+        let cleaned = trimmed
+            .replace("**", "")
+            .replace('`', "");
+        let formatted = if let Some(h) = cleaned.strip_prefix("### ") {
+            format!("◆ {}", h.trim())
+        } else if let Some(h) = cleaned.strip_prefix("## ") {
+            h.trim().to_string()
+        } else if let Some(h) = cleaned.strip_prefix("# ") {
+            h.trim().to_string()
+        } else if let Some(b) = cleaned.strip_prefix("- ") {
+            format!("  • {}", b.trim())
+        } else if let Some(b) = cleaned.strip_prefix("* ") {
+            format!("  • {}", b.trim())
+        } else if let Some(q) = cleaned.strip_prefix("> ") {
+            q.trim().to_string()
+        } else {
+            cleaned
+        };
+        if formatted.is_empty() && lines.last().map(|l| l.is_empty()).unwrap_or(true) {
+            continue;
+        }
+        lines.push(formatted);
+    }
+    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        "এই সংস্করণে নতুন ফিচার, গতি বৃদ্ধি ও নিরাপত্তা হালনাগাদ যুক্ত হয়েছে।\r\nআপডেটটি সম্পূর্ণ স্বয়ংক্রিয় এবং কোনো ফাইল পুনরায় কনফিগার করতে হবে না।".to_string()
+    } else {
+        lines.join("\r\n")
+    }
+}
 
 pub struct UpdatePromptWindow;
 
@@ -374,8 +432,8 @@ impl UpdatePromptWindow {
 
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
-        let width = 600;
-        let height = 264;
+        let width = 620;
+        let height = 392;
         let x = (screen_w - width) / 2;
         let y = (screen_h - height) / 2;
 
@@ -397,6 +455,25 @@ impl UpdatePromptWindow {
 
         PROMPT_HWND = hwnd;
         WinTheme::apply_custom_chrome(hwnd);
+
+        // Release notes preview box (scrollable)
+        let notes_font = WinTheme::create_nirmala_font(-12, FW_NORMAL);
+        let notes_text = format_release_notes_preview(&candidate.release_notes);
+        let edit_notes = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            to_wide("EDIT").as_ptr(),
+            to_wide(&notes_text).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+            24,
+            106,
+            572,
+            204,
+            hwnd,
+            EDIT_PROMPT_NOTES,
+            hinst,
+            std::ptr::null_mut(),
+        );
+        SendMessageW(edit_notes, WM_SETFONT, notes_font, 1);
 
         // Create Buttons
         let btn_font = CreateFontW(
@@ -423,8 +500,8 @@ impl UpdatePromptWindow {
             to_wide("এখনই আপডেট করুন (Update Now)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
             24,
-            202,
-            236,
+            328,
+            246,
             38,
             hwnd,
             BTN_UPDATE_NOW,
@@ -439,9 +516,9 @@ impl UpdatePromptWindow {
             to_wide("BUTTON").as_ptr(),
             to_wide("পরে মনে করিয়ে দিন (Later)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            270,
-            202,
-            180,
+            280,
+            328,
+            188,
             38,
             hwnd,
             BTN_LATER,
@@ -456,9 +533,9 @@ impl UpdatePromptWindow {
             to_wide("BUTTON").as_ptr(),
             to_wide("বাদ দিন (Skip)").as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            460,
-            202,
-            116,
+            478,
+            328,
+            118,
             38,
             hwnd,
             BTN_SKIP,
@@ -542,63 +619,44 @@ unsafe extern "system" fn prompt_wnd_proc(
                 );
                 SelectObject(hdc, body_font);
 
-                let ver_str = format!("নতুন সংস্করণ: v{} (আপনার সংস্করণ: v{})", cand.version, cur_ver);
+                let size_lbl = format_asset_size_label(cand.asset_size);
+                let ver_str = if size_lbl.is_empty() {
+                    format!("নতুন সংস্করণ: v{}  (আপনার সংস্করণ: v{})", cand.version, cur_ver)
+                } else {
+                    format!(
+                        "নতুন সংস্করণ: v{}  (আপনার সংস্করণ: v{})  •  সাইজ: {}",
+                        cand.version, cur_ver, size_lbl
+                    )
+                };
                 let mut v_rect = RECT {
                     left: 24,
-                    top: 72,
-                    right: 576,
-                    bottom: 96,
+                    top: 70,
+                    right: 596,
+                    bottom: 98,
                 };
                 DrawTextW(
                     hdc,
                     to_wide(&ver_str).as_ptr(),
                     -1,
                     &mut v_rect,
-                    DT_LEFT | DT_SINGLELINE,
-                );
-
-                let desc_font = CreateFontW(
-                    -12,
-                    0,
-                    0,
-                    0,
-                    FW_NORMAL,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    0,
-                    0,
-                    CLEARTYPE_QUALITY,
-                    0,
-                    to_wide("Nirmala UI").as_ptr(),
-                );
-                SelectObject(hdc, desc_font);
-                SetTextColor(hdc, rgb(30, 40, 35));
-
-                let note_str = "এই সংস্করণে নতুন ফিচার, গতি বৃদ্ধি ও নিরাপত্তা হালনাগাদ যুক্ত হয়েছে।\nআপডেটটি সম্পূর্ণ স্বয়ংক্রিয় এবং কোনো ফাইল পুনরায় কনফিগার করতে হবে না।";
-                let mut d_rect = RECT {
-                    left: 24,
-                    top: 104,
-                    right: 576,
-                    bottom: 180,
-                };
-                DrawTextW(
-                    hdc,
-                    to_wide(note_str).as_ptr(),
-                    -1,
-                    &mut d_rect,
-                    DT_LEFT | DT_WORDBREAK,
+                    DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
                 );
 
                 DeleteObject(body_font);
-                DeleteObject(desc_font);
             }
 
             SelectObject(hdc, old_font);
             WinTheme::draw_window_border(hdc, w, h, &th);
             EndPaint(hwnd, &ps);
             0
+        }
+
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            let th = WinTheme::current();
+            let hdc_ctrl = wparam as HDC;
+            SetBkColor(hdc_ctrl, th.surface);
+            SetTextColor(hdc_ctrl, th.text);
+            CreateSolidBrush(th.surface) as LRESULT
         }
 
         WM_COMMAND => {
@@ -1583,7 +1641,10 @@ unsafe extern "system" fn wizard_wnd_proc(
 
 #[cfg(test)]
 mod tests {
-    use super::{format_dl_progress_text, format_dl_speed_text};
+    use super::{
+        format_asset_size_label, format_dl_progress_text, format_dl_speed_text,
+        format_release_notes_preview,
+    };
 
     #[test]
     fn test_format_dl_progress_text_mb_and_kb() {
@@ -1609,5 +1670,17 @@ mod tests {
     fn test_format_dl_speed_text() {
         assert_eq!(format_dl_speed_text(512 * 1024), "512 KB/s");
         assert_eq!(format_dl_speed_text(2 * 1024 * 1024 + 512 * 1024), "2.50 MB/s");
+    }
+
+    #[test]
+    fn test_format_release_notes_preview_and_size_badge() {
+        assert_eq!(format_asset_size_label(25_000_000), "23.8 MB");
+        assert_eq!(format_asset_size_label(0), "");
+        let raw = "## What's New in v1.2.0\n- **Spellchecker**: Fixed spelling\n| Asset | Size |\nBORNOMALA_SHA256:abcd\n";
+        let formatted = format_release_notes_preview(raw);
+        assert!(formatted.contains("What's New in v1.2.0"));
+        assert!(formatted.contains("• Spellchecker: Fixed spelling"));
+        assert!(!formatted.contains("BORNOMALA_SHA256"));
+        assert!(!formatted.contains("| Asset"));
     }
 }

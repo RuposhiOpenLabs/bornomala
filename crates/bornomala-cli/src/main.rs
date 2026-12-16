@@ -58,6 +58,15 @@ COMMANDS:
     digits    Toggle digits between English (0-9) and Bangla (০-৯)
               Usage: bornomala-cli digits [--to-bangla | --to-english | --smart] <TEXT>
 
+    spell     Offline Bangla spellcheck with orthographic suggestions & optional --fix
+              Usage: bornomala-cli spell [--fix] <TEXT|FILE>
+
+    repair    Auto-detect and repair broken Bangla Unicode or Bijoy SutonnyMJ ANSI
+              Usage: bornomala-cli repair <TEXT|FILE>
+
+    juk       Search Juktobornos (conjuncts) & show keystrokes for a layout
+              Usage: bornomala-cli juk [--layout <unijoy|probhat|national|classic_unicode>] [QUERY]
+
     help      Show this help information
 "#
     );
@@ -82,6 +91,9 @@ fn main() {
         "amount" => handle_amount(&args[2..]),
         "date" => handle_date(&args[2..]),
         "digits" => handle_digits(&args[2..]),
+        "spell" => handle_spell(&args[2..]),
+        "repair" => handle_repair(&args[2..]),
+        "juk" => handle_juk(&args[2..]),
         "help" | "--help" | "-h" => print_usage(),
         other => {
             eprintln!("Unknown command: {}", other);
@@ -1002,4 +1014,104 @@ fn handle_setup(args: &[String]) {
         println!(" (Tip: use '--html preview.html' to generate an interactive browser preview)");
     }
     println!("======================================================================");
+}
+
+fn handle_spell(args: &[String]) {
+    use bornomala_engine::BanglaSpellchecker;
+
+    let mut apply_fix = false;
+    let mut text_arg = None;
+    for a in args {
+        if a == "--fix" {
+            apply_fix = true;
+        } else if text_arg.is_none() {
+            text_arg = Some(a.clone());
+        }
+    }
+    let input = get_input_text(text_arg.as_ref());
+    let checker = BanglaSpellchecker::new();
+    if apply_fix {
+        let (fixed, count) = checker
+            .fix_text_inline(&input)
+            .unwrap_or_else(|| (input.clone(), 0));
+        println!("{}", fixed);
+        eprintln!("[Spellcheck] Applied {} automatic fix(es).", count);
+        return;
+    }
+
+    let report = checker.check_text(&input, 5);
+    println!(
+        "Bangla words checked: {} | Misspelled: {}",
+        report.total_bangla_words,
+        report.misspelled.len()
+    );
+    for m in &report.misspelled {
+        if m.suggestions.is_empty() {
+            println!("  ✕ {} -> (no dictionary suggestion)", m.word);
+        } else {
+            println!("  ✕ {} -> {}", m.word, m.suggestions.join(", "));
+        }
+    }
+}
+
+fn handle_repair(args: &[String]) {
+    let converter = BanglaConverter::new();
+    let input = get_input_text(args.first());
+    let report = converter.detect_and_repair_text(&input);
+    println!("{}", report.output);
+    eprintln!(
+        "[Repair] Source: {:?} | Fixes: {}",
+        report.source,
+        if report.issues_fixed.is_empty() {
+            "none".to_string()
+        } else {
+            report.issues_fixed.join("; ")
+        }
+    );
+}
+
+fn handle_juk(args: &[String]) {
+    use bornomala_engine::{
+        filter_juktobornos, format_key_sequence_for_layout, LayoutRegistry,
+    };
+
+    let mut layout_id = "unijoy".to_string();
+    let mut query = String::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--layout" && i + 1 < args.len() {
+            layout_id = args[i + 1].clone();
+            i += 2;
+        } else {
+            if !query.is_empty() {
+                query.push(' ');
+            }
+            query.push_str(&args[i]);
+            i += 1;
+        }
+    }
+
+    let layouts = LayoutRegistry::available_unicode_layouts();
+    let chosen_layout = layouts
+        .iter()
+        .find(|l| l.metadata.id.eq_ignore_ascii_case(&layout_id))
+        .or_else(|| layouts.first());
+
+    let matches = filter_juktobornos(&query);
+    println!(
+        "Juktoborno Matches ({}) [Layout: {}]:",
+        matches.len(),
+        chosen_layout
+            .map(|l| l.metadata.name.as_str())
+            .unwrap_or("Phonetic")
+    );
+    for entry in matches.into_iter().take(25) {
+        let keys = chosen_layout
+            .map(|l| format_key_sequence_for_layout(l, entry.conjunct))
+            .unwrap_or_else(|| entry.phonetic_hint.to_string());
+        println!(
+            "  {}  |  {}  |  Phonetic: {}  |  Keys: {}  |  e.g. {}",
+            entry.conjunct, entry.components, entry.phonetic_hint, keys, entry.example
+        );
+    }
 }

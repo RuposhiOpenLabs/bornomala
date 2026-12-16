@@ -1,4 +1,4 @@
-# Microsoft Store & GitHub Release Guide — Bornomala v1.1.0
+# Microsoft Store & GitHub Release Guide — Bornomala v1.2.0
 
 ## 1. What You Must Provide / Do in Microsoft Partner Center
 
@@ -17,7 +17,7 @@
        -IdentityName "<YOUR_IDENTITY_NAME>" `
        -Publisher "<CN=...>" `
        -PublisherDisplayName "<YOUR_PUBLISHER_DISPLAY_NAME>" `
-       -Version "1.1.0.0"
+       -Version "1.2.0.0"
      ```
    - Or save GitHub repository secrets/variables (`MSSTORE_IDENTITY_NAME`, `MSSTORE_PUBLISHER_ID`, `MSSTORE_PUBLISHER_DISPLAY_NAME`) and trigger `.github/workflows/release.yml`!
    - **Important:** Do **not** self-sign or pre-sign the `.msix` uploaded to Partner Center — Microsoft automatically signs the package during certification.

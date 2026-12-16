@@ -32,6 +32,7 @@ const ID_MENU_SNIPPET_PICKER: usize = 2017;
 const ID_MENU_CHANGELOG: usize = 2018;
 const ID_MENU_KOTHAY: usize = 2019;
 const ID_MENU_SEND_TRAY: usize = 2020;
+const ID_MENU_JUKTOBORNO: usize = 2021;
 
 #[allow(dead_code)]
 pub struct SystemTray {
@@ -339,6 +340,14 @@ impl SystemTray {
         );
         add_item(
             tools_sub,
+            ID_MENU_JUKTOBORNO,
+            "যুক্তবর্ণ খুঁজুন ও প্রতীক (Juktoborno & Symbols)...",
+            MenuIconId::ToolOsk,
+            false,
+            false,
+        );
+        add_item(
+            tools_sub,
             ID_MENU_SNIPPET_PICKER,
             "স্নিপেট ও বাংলা তারিখ পিকার...\tCtrl+;",
             MenuIconId::ToolSnippet,
@@ -523,6 +532,9 @@ impl SystemTray {
             }
             ID_MENU_LAYOUT_VIEWER => {
                 super::layout_viewer::LayoutViewerWindow::open();
+            }
+            ID_MENU_JUKTOBORNO => {
+                super::layout_viewer::LayoutViewerWindow::open_tab(1);
             }
             ID_MENU_SNIPPET_PICKER => unsafe {
                 super::snippet_picker::SnippetPickerWindow::open(GetForegroundWindow());

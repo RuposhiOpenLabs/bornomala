@@ -1114,6 +1114,346 @@ pub fn is_msix_packaged() -> bool {
     })
 }
 
+pub const MSIX_STARTUP_TASK_ID: &str = "BornomalaStartupTask";
+
+/// Mirrors `Windows.ApplicationModel.StartupTaskState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MsixStartupState {
+    Disabled,
+    DisabledByUser,
+    Enabled,
+    DisabledByPolicy,
+    EnabledByPolicy,
+    Unavailable,
+}
+
+impl MsixStartupState {
+    pub fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled | Self::EnabledByPolicy)
+    }
+
+    fn from_abi(v: i32) -> Self {
+        match v {
+            0 => Self::Disabled,
+            1 => Self::DisabledByUser,
+            2 => Self::Enabled,
+            3 => Self::DisabledByPolicy,
+            4 => Self::EnabledByPolicy,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+#[repr(C)]
+struct WinrtGuid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+const IID_ISTARTUP_TASK_STATICS: WinrtGuid = WinrtGuid {
+    data1: 0xee5b_60bd,
+    data2: 0xa148,
+    data3: 0x41a7,
+    data4: [0xb2, 0x6e, 0xe8, 0xb8, 0x8a, 0x1e, 0x62, 0xf8],
+};
+
+const IID_IASYNC_INFO: WinrtGuid = WinrtGuid {
+    data1: 0x0000_0036,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+type ComPtr = *mut *const usize;
+
+unsafe fn com_release(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        let vtbl = *(ptr as ComPtr);
+        let release: unsafe extern "system" fn(*mut c_void) -> u32 =
+            std::mem::transmute(*vtbl.add(2));
+        release(ptr);
+    }
+}
+
+unsafe fn com_query_interface(
+    ptr: *mut c_void,
+    iid: &WinrtGuid,
+    out: *mut *mut c_void,
+) -> i32 {
+    let vtbl = *(ptr as ComPtr);
+    let qi: unsafe extern "system" fn(*mut c_void, *const WinrtGuid, *mut *mut c_void) -> i32 =
+        std::mem::transmute(*vtbl.add(0));
+    qi(ptr, iid as *const WinrtGuid, out)
+}
+
+unsafe fn wait_winrt_async_op(async_op: *mut c_void) -> bool {
+    if async_op.is_null() {
+        return false;
+    }
+    let mut async_info: *mut c_void = std::ptr::null_mut();
+    let hr_qi = com_query_interface(async_op, &IID_IASYNC_INFO, &mut async_info);
+    if hr_qi < 0 || async_info.is_null() {
+        return false;
+    }
+
+    let info_vtbl = *(async_info as ComPtr);
+    let get_status: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 =
+        std::mem::transmute(*info_vtbl.add(7));
+
+    let mut completed = false;
+    for _ in 0..300 {
+        let mut status: i32 = 0;
+        let hr = get_status(async_info, &mut status);
+        if hr < 0 {
+            break;
+        }
+        // AsyncStatus: 0 = Started, 1 = Completed, 2 = Canceled, 3 = Error
+        if status != 0 {
+            completed = status == 1;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    com_release(async_info);
+    completed
+}
+
+unsafe fn with_startup_task_mta<F, R>(task_id: &str, f: F) -> R
+where
+    F: FnOnce(*mut c_void) -> R,
+{
+    let k_combase = to_wide("combase.dll");
+    let h_combase = LoadLibraryW(k_combase.as_ptr());
+    if h_combase == 0 {
+        return f(std::ptr::null_mut());
+    }
+
+    let p_ro_init = GetProcAddress(h_combase, b"RoInitialize\0".as_ptr());
+    let p_ro_uninit = GetProcAddress(h_combase, b"RoUninitialize\0".as_ptr());
+    let p_ro_factory = GetProcAddress(h_combase, b"RoGetActivationFactory\0".as_ptr());
+    let p_create_hstr = GetProcAddress(h_combase, b"WindowsCreateString\0".as_ptr());
+    let p_del_hstr = GetProcAddress(h_combase, b"WindowsDeleteString\0".as_ptr());
+
+    if p_ro_init.is_null()
+        || p_ro_uninit.is_null()
+        || p_ro_factory.is_null()
+        || p_create_hstr.is_null()
+        || p_del_hstr.is_null()
+    {
+        return f(std::ptr::null_mut());
+    }
+
+    type RoInitializeFn = unsafe extern "system" fn(i32) -> i32;
+    type RoUninitializeFn = unsafe extern "system" fn();
+    type RoGetActivationFactoryFn =
+        unsafe extern "system" fn(*mut c_void, *const WinrtGuid, *mut *mut c_void) -> i32;
+    type WindowsCreateStringFn =
+        unsafe extern "system" fn(*const u16, u32, *mut *mut c_void) -> i32;
+    type WindowsDeleteStringFn = unsafe extern "system" fn(*mut c_void) -> i32;
+
+    let ro_init: RoInitializeFn = std::mem::transmute(p_ro_init);
+    let ro_uninit: RoUninitializeFn = std::mem::transmute(p_ro_uninit);
+    let ro_factory: RoGetActivationFactoryFn = std::mem::transmute(p_ro_factory);
+    let create_hstr: WindowsCreateStringFn = std::mem::transmute(p_create_hstr);
+    let del_hstr: WindowsDeleteStringFn = std::mem::transmute(p_del_hstr);
+
+    // 1 = RO_INIT_MULTITHREADED
+    let hr_init = ro_init(1);
+    let should_uninit = hr_init >= 0;
+
+    let class_u16 = to_wide("Windows.ApplicationModel.StartupTask");
+    let task_u16 = to_wide(task_id);
+    let mut hstr_class: *mut c_void = std::ptr::null_mut();
+    let mut hstr_task: *mut c_void = std::ptr::null_mut();
+
+    let mut result = None;
+    let mut cb = Some(f);
+    if create_hstr(
+        class_u16.as_ptr(),
+        (class_u16.len().saturating_sub(1)) as u32,
+        &mut hstr_class,
+    ) >= 0
+        && create_hstr(
+            task_u16.as_ptr(),
+            (task_u16.len().saturating_sub(1)) as u32,
+            &mut hstr_task,
+        ) >= 0
+    {
+        let mut statics: *mut c_void = std::ptr::null_mut();
+        if ro_factory(hstr_class, &IID_ISTARTUP_TASK_STATICS, &mut statics) >= 0
+            && !statics.is_null()
+        {
+            let statics_vtbl = *(statics as ComPtr);
+            // IStartupTaskStatics slot 7: GetAsync(this, HSTRING taskId, IAsyncOperation<StartupTask>**)
+            let get_async: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut *mut c_void,
+            ) -> i32 = std::mem::transmute(*statics_vtbl.add(7));
+
+            let mut async_op: *mut c_void = std::ptr::null_mut();
+            if get_async(statics, hstr_task, &mut async_op) >= 0 && !async_op.is_null() {
+                if wait_winrt_async_op(async_op) {
+                    let op_vtbl = *(async_op as ComPtr);
+                    // IAsyncOperation<StartupTask> slot 8: GetResults(this, IStartupTask**)
+                    let get_results: unsafe extern "system" fn(
+                        *mut c_void,
+                        *mut *mut c_void,
+                    ) -> i32 = std::mem::transmute(*op_vtbl.add(8));
+                    let mut startup_task: *mut c_void = std::ptr::null_mut();
+                    if get_results(async_op, &mut startup_task) >= 0 && !startup_task.is_null() {
+                        if let Some(func) = cb.take() {
+                            result = Some(func(startup_task));
+                        }
+                        com_release(startup_task);
+                    }
+                }
+                com_release(async_op);
+            }
+            com_release(statics);
+        }
+    }
+
+    if !hstr_task.is_null() {
+        del_hstr(hstr_task);
+    }
+    if !hstr_class.is_null() {
+        del_hstr(hstr_class);
+    }
+    if should_uninit {
+        ro_uninit();
+    }
+    match result {
+        Some(val) => val,
+        None => {
+            if let Some(func) = cb.take() {
+                func(std::ptr::null_mut())
+            } else {
+                unreachable!()
+            }
+        }
+    }
+}
+
+/// Queries the current Microsoft Store MSIX StartupTask state via `Windows.ApplicationModel.StartupTask`.
+pub fn msix_startup_get_state(task_id: &str) -> MsixStartupState {
+    if !is_msix_packaged() {
+        return MsixStartupState::Unavailable;
+    }
+    let tid = task_id.to_string();
+    std::thread::spawn(move || unsafe {
+        with_startup_task_mta(&tid, |task| {
+            if task.is_null() {
+                return MsixStartupState::Unavailable;
+            }
+            let vtbl = *(task as ComPtr);
+            // IStartupTask slot 8: get_State(this, StartupTaskState*)
+            let get_state: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                std::mem::transmute(*vtbl.add(8));
+            let mut raw_state: i32 = -1;
+            if get_state(task, &mut raw_state) >= 0 {
+                MsixStartupState::from_abi(raw_state)
+            } else {
+                MsixStartupState::Unavailable
+            }
+        })
+    })
+    .join()
+    .unwrap_or(MsixStartupState::Unavailable)
+}
+
+/// Enables or disables the MSIX StartupTask (`BornomalaStartupTask`) via WinRT.
+/// Respects `DisabledByUser` / `DisabledByPolicy` returned by Windows.
+pub fn msix_startup_set_enabled(task_id: &str, enable: bool) -> MsixStartupState {
+    if !is_msix_packaged() {
+        return MsixStartupState::Unavailable;
+    }
+    let tid = task_id.to_string();
+    std::thread::spawn(move || unsafe {
+        with_startup_task_mta(&tid, |task| {
+            if task.is_null() {
+                return MsixStartupState::Unavailable;
+            }
+            let vtbl = *(task as ComPtr);
+            let get_state: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                std::mem::transmute(*vtbl.add(8));
+            let mut raw_state: i32 = -1;
+            if get_state(task, &mut raw_state) < 0 {
+                return MsixStartupState::Unavailable;
+            }
+            let cur = MsixStartupState::from_abi(raw_state);
+            if enable {
+                match cur {
+                    MsixStartupState::Enabled
+                    | MsixStartupState::EnabledByPolicy
+                    | MsixStartupState::DisabledByUser
+                    | MsixStartupState::DisabledByPolicy => return cur,
+                    MsixStartupState::Disabled => {
+                        // IStartupTask slot 6: RequestEnableAsync(this, IAsyncOperation<StartupTaskState>**)
+                        let req_enable: unsafe extern "system" fn(
+                            *mut c_void,
+                            *mut *mut c_void,
+                        ) -> i32 = std::mem::transmute(*vtbl.add(6));
+                        let mut async_op: *mut c_void = std::ptr::null_mut();
+                        if req_enable(task, &mut async_op) >= 0 && !async_op.is_null() {
+                            let mut next_state = MsixStartupState::Unavailable;
+                            if wait_winrt_async_op(async_op) {
+                                let op_vtbl = *(async_op as ComPtr);
+                                let get_results: unsafe extern "system" fn(
+                                    *mut c_void,
+                                    *mut i32,
+                                ) -> i32 = std::mem::transmute(*op_vtbl.add(8));
+                                let mut res_val: i32 = -1;
+                                if get_results(async_op, &mut res_val) >= 0 {
+                                    next_state = MsixStartupState::from_abi(res_val);
+                                }
+                            }
+                            com_release(async_op);
+                            if next_state != MsixStartupState::Unavailable {
+                                return next_state;
+                            }
+                        }
+                    }
+                    MsixStartupState::Unavailable => {}
+                }
+            } else {
+                // IStartupTask slot 7: Disable(this)
+                let disable_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                    std::mem::transmute(*vtbl.add(7));
+                let _ = disable_fn(task);
+            }
+
+            let mut after: i32 = -1;
+            if get_state(task, &mut after) >= 0 {
+                MsixStartupState::from_abi(after)
+            } else {
+                cur
+            }
+        })
+    })
+    .join()
+    .unwrap_or(MsixStartupState::Unavailable)
+}
+
+/// Opens Windows Settings -> Apps -> Startup so the user can re-enable a user-disabled Store startup task.
+pub fn open_windows_startup_settings() {
+    unsafe {
+        let open_op = to_wide("open");
+        let uri = to_wide("ms-settings:startupapps");
+        ShellExecuteW(
+            0,
+            open_op.as_ptr(),
+            uri.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
 struct ChildPidSearch {
     host_pid: u32,
     found_pid: u32,
