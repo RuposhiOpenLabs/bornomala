@@ -36,18 +36,17 @@
 Bornomala is a clean, modern, signed, and completely free Bangla typing suite and input method written from scratch in pure Rust. It was created by **[Ruposhi Open Labs](https://github.com/RuposhiOpenLabs)** (developed by **[Ryan Shelby](https://github.com/MdSagorMunshi/)**) to free millions of users in Bangladesh—from government clerks and court stenographers to journalists, teachers, and students—from dependence on cracked, malware-ridden legacy software.
 
 ### Why Bornomala?
-* **Classic Fixed Layout (Unicode Output):** Exactly matches the 20-year typing muscle memory of government and commercial typists (`Ctrl+Alt+V`), producing canonical Unicode Bangla (`U+0980..U+09FF`).
+* **Classic Fixed Layouts & Custom JSON Importer:** Supports classic Bijoy-style Unicode (`Ctrl+Alt+V`), **UniJoy**, **National (Jatiya)**, **Probhat**, and custom imported `.json` layouts (`data/layouts/`), producing canonical Unicode Bangla (`U+0980..U+09FF`).
 * **Classic Fixed Layout (Legacy ANSI Output):** Produces legacy SutonnyMJ glyphs (`Ctrl+Alt+B`) for compatibility with existing government forms, land registry documents, and publishing workflows without needing cracked software.
-* **Avro-Compatible Phonetic Typing:** Full Banglish-to-Bangla phonetic transliteration (`Ctrl+Space` or `F12`) with 100% Avro 5.6.0 compatibility (289 rules, 2,472 autocorrect entries from `autodict.dct`, 159k+ word dictionary FST, and 737 morphological suffixes). Features **live inline composition** and an **anchored floating candidate window** following the caret in real time, plus **beyond-Avro** innovations (context-aware n-gram reranking, custom abbreviations, sub-millisecond search, and locally encrypted candidate learning).
-* **Bijoy/Ekushe-Style Startup Splash Screen & Auto-Startup:** Displays an elegant, familiar centered splash screen on system startup or app launch, then automatically hides itself after 2.5 seconds to reveal the floating bar and system tray.
-* **Lossless Universal Document & Text Converter:** High-fidelity conversion between modern Unicode and legacy ANSI (SutonnyMJ) supporting plain text, Word documents (`.docx`), legacy Word documents (`.doc` Word 97-2003 via compound binary streams), and portable documents (`.pdf`), fully preserving original formatting, tables, images, margins, and page layouts.
-* **Government Office Conveniences:**
-  * **Amount in Words:** Bidirectional English & Bangla conversion of currency amounts (Taka and Paisa).
-  * **Revised Bangla Calendar:** Official 2019 Bangladesh revision (Baishakh–Ashwin: 31 days).
-  * **Numeral Style Toggle:** Instant toggle between English (`0-9`) and Bangla (`০-৯`) numerals.
-  * **Official Text Expander:** Rapid expansion of official memo headers, signatures, and legal disclaimers.
-* **100% Offline & Private:** Zero keystroke logging, zero telemetry, zero accounts, zero background network calls.
-* **Fail-Safe Robustness:** Text Services Framework (TSF) COM architecture with panic catch barriers and an automatic 5-error watchdog that degrades to pass-through rather than crashing host applications.
+* **Avro-Compatible Phonetic Typing:** Full Banglish-to-Bangla phonetic transliteration (`Ctrl+Space` or `F12`) with 100% Avro 5.6.0 compatibility (`289` rules, `2,472` autocorrect entries from `autodict.dct`, `159k+` word dictionary FST, and `737` morphological suffixes). Features **live inline composition** and an **anchored floating candidate window** following the caret in real time, plus **beyond-Avro** innovations (context-aware n-gram reranking, custom abbreviations, sub-millisecond search, and locally encrypted `BORNMEM2` learning memory).
+* **Offline Bangla Spellchecker, Encoding Doctor & Juktoborno Finder (`v1.2.0`):**
+  * **Offline Spellchecker:** Check spelling inside Converter (`✓ বানান পরীক্ষা`) or fix selected Bangla text in any app (`Ctrl+Alt+S`) with confusion-pair (`শ/ষ/স`, `ি/ী`, `ু/ূ`, `ন/ণ`) and suffix awareness.
+  * **Unicode Mojibake & Encoding Doctor:** One-click auto-detection & repair (`🩺 অটো-ডিটেক্ট ও মেরামত`) for SutonnyMJ ANSI, split vowel signs (`ে+া → ো`), decomposed nuktas (`ড়/ঢ়/য়`), and visually reversed PDF pre-kars.
+  * **Interactive OSK, Juktoborno Finder & Symbol Palette:** Visual keyboard layout viewer plus searchable `70+` conjunct guide (showing physical keys per layout) and clickable Bangla/Currency/Math symbol palette.
+* **Lossless Universal Document & Text Converter:** High-fidelity bidirectional conversion between modern Unicode and legacy ANSI (SutonnyMJ) supporting plain text and batch `.docx`, `.doc`, `.pdf`, and `.txt` files, plus live word/character/sentence/line stats.
+* **Office Conveniences & Inline Tools:** Script-aware Kothay (`Ctrl+Alt+W`), Inline Quick Calculator (`<expr>= + Enter`), Inline Banglish (`Ctrl+Alt+P`), Digit Toggle (`Ctrl+Alt+D`), Revised 2019 Bangla Date & Snippet Picker (`Ctrl+;`), and optional Per-App Auto-Switch.
+* **100% Offline & Private:** Zero keystroke logging, zero telemetry, zero accounts, zero background network calls in Store builds (`GetCurrentPackageFullName`).
+* **Fail-Safe Robustness:** Native `x64` & `x86` (WOW64) TSF COM service with panic catch barriers and an automatic 5-error watchdog.
 
 ---
 
@@ -109,19 +108,20 @@ cargo run -p bornomala-spec-tools
 cargo run -p bornomala-lab
 ```
 
-### 3. CLI Conversion & Conveniences
+### 3. CLI Conversion, Spellcheck, Repair & Conveniences
 ```bash
-# Convert Unicode to SutonnyMJ ANSI
-cargo run -p bornomala-cli -- convert u2a -t "আমার সোনার বাংলা"
+# Convert Unicode <-> SutonnyMJ ANSI
+cargo run -p bornomala-cli -- convert --to-ansi "আমার সোনার বাংলা"
+cargo run -p bornomala-cli -- convert --to-unicode "Avgvi ‡mvbvi evsjv"
 
-# Convert ANSI to Unicode
-cargo run -p bornomala-cli -- convert a2u -t "Avgvi ‡mvbvi evsjv"
+# Offline spellcheck, broken Unicode/ANSI repair, & Juktoborno lookup
+cargo run -p bornomala-cli -- spell --fix "আমার সোনার বাংলা পরিক্ষা"
+cargo run -p bornomala-cli -- repair "Avgvi †mvbvi evsjv"
+cargo run -p bornomala-cli -- juk --layout unijoy "ক্ষ"
 
-# Amount in words
-cargo run -p bornomala-cli -- amount 125000.75 -l bn
-
-# Revised Bangla Date
-cargo run -p bornomala-cli -- date 2026 12 16
+# Number to words & Revised Bangla Date
+cargo run -p bornomala-cli -- amount --currency 125000.75
+cargo run -p bornomala-cli -- date 2026-12-16
 ```
 
 ### 4. Download, Windows Installable Setup & Preloaded Fonts

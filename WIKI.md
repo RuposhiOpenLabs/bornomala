@@ -96,6 +96,7 @@ All hotkeys are customizable in **Settings → Shortcuts & Snippets**:
 | **Script-Aware Number to Words (Kothay)** | `Ctrl+Alt+W` | `420` → `Four Hundred Twenty`; `৪২০` → `চারশত বিশ` (plain by default without unwanted currency words; handles decimals nicely) |
 | **Inline Banglish → Bangla** | `Ctrl+Alt+P` | Transliterates selected/cursor Banglish words into Unicode Bangla in place |
 | **Smart Digit Toggle** | `Ctrl+Alt+D` | Converts numerals between English (`0-9`) and Bangla (`০-৯`) in place |
+| **Offline Bangla Spellcheck** | `Ctrl+Alt+S` | Fixes selected misspelled Bangla text in place using the `159k+` FST lexicon & confusion pairs (`শ/ষ/স`, `ি/ী`, `ু/ূ`, `ন/ণ`) |
 | **Inline Quick Calculator** | `<expr>=` + `Enter` | Evaluates inline math in English or Bangla digits (e.g. `125*8=` + `Enter` → `1000`, `৪২০+৮০=` + `Enter` → `৫০০`), including NumPad operators |
 | **Bangla Date & Snippet Picker** | `Ctrl+;` | Opens searchable popup (`✔ Insert` / `📋 Copy`) for built-in dates & office snippets |
 
@@ -117,9 +118,10 @@ All hotkeys are customizable in **Settings → Shortcuts & Snippets**:
 
 Open via **`Ctrl + Alt + C`**, the floating toolbar, or the system tray menu:
 
-1. **Tab 1 — Live Text Converter:** Bidirectional Unicode ⇄ SutonnyMJ ANSI, Banglish ➔ Bangla, and Digit toggle (`0-9` ⇄ `০-৯`) with **live character, word, sentence, and line counts** (`crates/bornomala-engine/src/conveniences/text_stats.rs`).
+1. **Tab 1 — Live Text Converter, Spellchecker & Encoding Doctor:** Bidirectional Unicode ⇄ SutonnyMJ ANSI, Banglish ➔ Bangla, Digit toggle (`0-9` ⇄ `০-৯`), **`🩺 অটো-ডিটেক্ট ও মেরামত`** (auto-repairs SutonnyMJ ANSI, split vowel signs `ো/ৌ/আ`, decomposed nuktas `ড়/ঢ়/য়`, reversed PDF pre-kars `ি/ে/ৈ`, and duplicate hasanta), and **`✓ বানান পরীক্ষা`** (offline spellchecker with 1-click auto-fix), plus **live character, word, sentence, and line counts**.
 2. **Tab 2 — Document & Batch Converter:** Converts single `.docx`, `.doc`, `.pdf`, `.txt` files, multiple selected files, or entire folders while preserving original styling, tables, and page layout (`crates/bornomala-engine/src/doc_converter/`).
 3. **Tab 3 — Number to Words (কথায় রূপান্তর):** Converts Bangla or English amounts with presets and an optional **Currency (`টাকা ও মাত্র` / `Taka / Paisa`)** toggle.
+4. **Interactive Layout Viewer, Juktoborno Finder & Symbol Palette:** Multi-tab visual OSK (`⌨ কীবোর্ড লেআউট`), searchable `70+` conjunct guide with per-layout physical key sequences (`🧩 যুক্তবর্ণ খুঁজুন`), and clickable symbol grid (`🔣 প্রতীক ও চিহ্ন`).
 
 ---
 
@@ -159,12 +161,12 @@ graph TD
 | Crate | Path | Responsibility |
 | --- | --- | --- |
 | `bornomala-app` | `crates/bornomala-app` | Native Windows GUI (`win32/mod.rs`), floating toolbar, system tray & 25 custom SVG menu icons, low-level hooks (`hook.rs`), Mode OSD, Settings, Converter, Snippet Picker, Layout Viewer, About, Changelog, and Self-Updater (`updater.rs`). |
-| `bornomala-engine` | `crates/bornomala-engine` | Platform-independent core: `BornomalaEngine`, layout registry, `BanglaConverter`, `.docx`/`.doc`/`.pdf`/`.txt` document converter, calculator, number-to-words, 2019 Bangla date, text expander, live text stats, `AppConfig`. |
-| `bornomala-phonetic` | `crates/bornomala-phonetic` | Avro 5.6.0 rule evaluator, FST dictionary, suffix analyzer, autocorrect, fuzzy Beyond-Avro aliases, and encrypted time-decayed context memory (`BORNMEM2`). |
+| `bornomala-engine` | `crates/bornomala-engine` | Platform-independent core: `BornomalaEngine`, layout registry, `BanglaConverter` (+ Encoding Doctor), `juktoborno` catalog/key-finder & symbols, `.docx`/`.doc`/`.pdf`/`.txt` document converter, calculator, number-to-words, 2019 Bangla date, text expander, live text stats, `AppConfig`. |
+| `bornomala-phonetic` | `crates/bornomala-phonetic` | Avro 5.6.0 rule evaluator, FST dictionary, offline spellchecker (`spellcheck.rs`), suffix analyzer, autocorrect, fuzzy Beyond-Avro aliases, and encrypted time-decayed context memory (`BORNMEM2`). |
 | `bornomala-tsf` | `crates/bornomala-tsf` | Windows TSF COM DLL (`x64` + `x86` WOW64) with `std::panic::catch_unwind` FFI barriers and 5-error Pass-Through watchdog. |
 | `bornomala-ui` | `crates/bornomala-ui` | Design tokens, SVG renderer (`Light`, `Dark Emerald`, `High Contrast`), and bilingual localization. |
 | `bornomala-update` | `crates/bornomala-update` | GitHub Releases metadata parser, rollback guard, `SHA-256` & `Ed25519` payload signature verification. |
-| `bornomala-cli` | `crates/bornomala-cli` | Cross-platform CLI tools (`convert`, `amount`, `date`, `digits`, `type`, `inspect`, `fonts`, `setup`). |
+| `bornomala-cli` | `crates/bornomala-cli` | Cross-platform CLI tools (`convert`, `spell`, `repair`, `juk`, `amount`, `date`, `digits`, `type`, `inspect`, `fonts`, `setup`). |
 | `bornomala-lab` | `crates/bornomala-lab` | Interactive terminal laboratory for testing layouts side-by-side. |
 | `bornomala-spec-tools` | `crates/bornomala-spec-tools` | Ground-truth test vector verification runner (`data/test_vectors/`). |
 

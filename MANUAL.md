@@ -1,6 +1,6 @@
 # Bornomala (বর্ণমালা) — User Manual & Keyboard Guide
 
-**Release:** v1.0.1  
+**Release:** v1.2.0  
 **Publisher:** [Ruposhi Open Labs](https://github.com/RuposhiOpenLabs)  
 **Developer:** [Ryan Shelby](https://github.com/MdSagorMunshi/)  
 **Support Email:** [ryn@disr.it](mailto:ryn@disr.it)  
@@ -9,7 +9,7 @@
 
 ## 1. Quick Start Guide (দ্রুত শুরু)
 
-Bornomala provides seamless Bangla typing across all applications on Windows 10 and 11.
+Bornomala provides seamless Bangla typing across all applications on Windows 10 and 11 (supports **Avro Phonetic**, **Classic Unicode**, **SutonnyMJ ANSI**, **UniJoy**, **National/Jatiya**, **Probhat**, and custom `.json` layouts).
 
 ### Hotkey Summary (শর্টকাটসমূহ)
 
@@ -18,8 +18,17 @@ Bornomala provides seamless Bangla typing across all applications on Windows 10 
 | **Ctrl + Space** / **F12** | Toggle Phonetic (Banglish) / English | ফোনেটিক মোড চালু বা বন্ধ |
 | **Ctrl + Alt + V** | Switch to Classic Unicode Mode | ক্লাসিক ইউনিকোড ফিক্সড লেআউট |
 | **Ctrl + Alt + B** | Switch to Classic ANSI (SutonnyMJ) Mode | ক্লাসিক এএনএসআই (সুতোন্নী ফন্ট) |
-| **Ctrl + Shift + F11** | Quick Convert Clipboard Text | ক্লিপবোর্ডের টেক্সট রূপান্তর |
-| **Ctrl + Shift + F12** | Toggle Bangla / English Numerals | সংখ্যা পরিবর্তন (০-৯ ⇄ 0-9) |
+| **Ctrl + Alt + E** | Switch to English Pass-Through | ইংরেজি মোড (Pass-Through) |
+| **Ctrl + Alt + C** | Open Bornomala Converter Window | কনভার্টার উইন্ডো খুলুন |
+| **Ctrl + Alt + R** | Inline Selection / Word Convert (Unicode ⇄ ANSI) | নির্বাচিত টেক্সট বা শব্দ রূপান্তর |
+| **Ctrl + Alt + W** | Script-Aware Number to Words (Kothay) | সংখ্যা থেকে কথায় রূপান্তর |
+| **Ctrl + Alt + P** | Inline Banglish → Bangla | বাংলিশ থেকে বাংলায় রূপান্তর |
+| **Ctrl + Alt + D** | Toggle Bangla / English Numerals (`0-9` ⇄ `০-৯`) | সংখ্যা পরিবর্তন (০-৯ ⇄ 0-9) |
+| **Ctrl + Alt + S** | Offline Bangla Spellchecker (Inline Fix) | নির্বাচিত বাংলা বানান সংশোধন |
+| **`<expr>=` + Enter** | Inline Quick Calculator | যেকোনো অ্যাপে তাৎক্ষণিক হিসাব |
+| **Ctrl + ;** | Bangla Date & Official Snippet Picker | বাংলা তারিখ ও অফিসিয়াল স্নিপেট পিকার |
+
+*(All shortcuts are customizable in **Settings → Phonetic & Hotkeys**.)*
 
 ---
 
@@ -114,26 +123,38 @@ Type Bangla using natural English letters (transliteration) with 100% Avro compa
 
 ---
 
-## 4. Government Office Conveniences
+## 4. Office & Bangla Productivity Tools
 
-### 4.1 Amount in Words (টাকার পরিমাণ কথায় লেখা)
-When drafting bank vouchers, cheques, tenders, or government budget notes:
-* Type a currency number (e.g. `125000.50`) and press the converter hotkey.
-* **Bangla Output:** `এক লাখ পঁচিশ হাজার টাকা পঞ্চাশ পয়সা মাত্র`
-* **English Output:** `One Lakh Twenty-Five Thousand Taka and Fifty Paisa Only`
+### 4.1 Number to Words (কথায় রূপান্তর — `Ctrl+Alt+W`)
+When drafting cheques, vouchers, tenders, or reports:
+* Select a number (e.g. `420` or `৪২০`) and press **`Ctrl+Alt+W`**: English digits convert to plain English words (`Four Hundred Twenty`) and Bangla digits convert to joined Bangla words (`চারশত বিশ`).
+* In **Converter → Tab 3 (কথায় রূপান্তর)** or via CLI `--currency`, you can enable currency output (`টাকা/পয়সা মাত্র` or `Taka and Paisa Only`).
 
-### 4.2 Revised Bangla Calendar Helper (সরকারি বাংলা ক্যালেন্ডার)
+### 4.2 Offline Bangla Spellchecker & Broken Encoding Doctor
+* **Converter Tab 1 (`✓ বানান পরীক্ষা`) & `Ctrl+Alt+S`:** Checks Bangla spelling offline against the embedded `159k+` FST lexicon with confusion-pair (`শ/ষ/স`, `ি/ী`, `ু/ূ`, `ন/ণ`) and suffix awareness.
+* **Encoding Auto-Repair (`🩺 অটো-ডিটেক্ট ও মেরামত`):** Automatically detects and repairs legacy SutonnyMJ ANSI, split dependent vowels (`ে+া → ো`, `ে+ৗ → ৌ`, `অ+া → আ`), decomposed nuktas (`ড়/ঢ়/য়`), and visually reversed PDF pre-kars (`ি/ে/ৈ`).
+
+### 4.3 Juktoborno Key-Finder & Symbol Palette (`Layout Viewer`)
+Open **Visual Keyboard Layout Viewer** from the Tray or Floating Toolbar Tools menu to:
+* Inspect physical keys for Phonetic, Classic Unicode, UniJoy, National (Jatiya), Probhat, and SutonnyMJ ANSI.
+* Search 70+ conjuncts in **🧩 যুক্তবর্ণ খুঁজুন (Juktoborno)** to see exact key sequences for your selected layout.
+* Insert Bangla currency, punctuation, typography, and math symbols (`৳`, `।`, `×`, `÷`, `±`, `√`) in **🔣 প্রতীক ও চিহ্ন (Symbols)**.
+
+### 4.4 Revised Bangla Calendar Helper (সরকারি বাংলা ক্যালেন্ডার)
 Computes exact dates according to the 2019 Bangladesh Cabinet revision:
 * Baishakh to Ashwin (Months 1–6): 31 days each.
 * Kartik to Magh (Months 7–10): 30 days each.
 * Falgun (Month 11): 29 days (30 days in leap years).
 * Chaitra (Month 12): 30 days.
 
-### 4.3 Official Text Expander
-Quickly insert official memo headers and signature blocks by typing short abbreviations:
-* `#gov1` -> `গণপ্রজাতন্ত্রী বাংলাদেশ সরকার`
-* `#memo` -> `স্মারক নং:`
-* `#sig`  -> Signature block template with date and designation.
+### 4.5 Official Snippet Picker (`Ctrl + ;`) & Text Expander
+Press **`Ctrl+;`** or expand `;tag` abbreviations configured in **Settings**:
+* `;date` / `;today` / `;tarikh` → Today's Revised 2019 Bangla date
+* `;gov` → `গণপ্রজাতন্ত্রী বাংলাদেশ সরকার`
+* `;memo` → `স্মারক নং: `
+* `;sub` → `বিষয়: `
+* `;sal` → Formal salutation block
+* `;closing` / `;cc` / `;sign` → Closing, CC, and signature blocks
 
 ---
 
@@ -163,13 +184,9 @@ Bornomala replicates the beloved, familiar visual experience of classic tools li
 * **Asset Location:** Official high-resolution assets are organized in `assets/branding/` (`startup_screen_bn.png`, `startup_screen_en.png`, `logo.png`).
 
 ### 6.2 Managing Windows Auto-Startup
-Bornomala configures auto-startup per-user without requiring Administrator privileges:
-* **Enable Auto-Startup via Script:**
-  Double-click `scripts\enable_autostart.bat`. This registers Bornomala under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-* **Disable Auto-Startup via Script:**
-  Double-click `scripts\disable_autostart.bat`.
-* **Settings Toggle:**
-  Open Bornomala Settings (`⚙`) and switch the "Start Bornomala with Windows" or "Show Startup Splash Screen" toggle.
+* **Microsoft Store Build:** Bornomala declares `BornomalaStartupTask` (`Enabled="true"`) and syncs directly with Windows Startup via the `Windows.ApplicationModel.StartupTask` API when toggled in **Settings → General**.
+* **Installer Build:** Configures `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` automatically from **Settings → General**.
+* **Portable Scripts (`HKCU`):** Double-click `scripts\enable_autostart.bat` to enable or `scripts\disable_autostart.bat` to disable without admin rights.
 * **CLI Management:**
   ```bash
   bornomala-cli autostart enable
@@ -181,10 +198,10 @@ Bornomala configures auto-startup per-user without requiring Administrator privi
 
 ## 7. Windows Installer & Preloaded Fonts (ইনস্টলেশন ও প্রিলোডেড ফন্ট)
 
-### 7.1 Windows Installer Package (`Bornomala-Setup-v1.0.1.exe`)
-Bornomala provides a lightweight, native 64-bit Windows setup wizard built with NSIS:
-* **Zero Administrator Privileges Required:** Installs directly to `%LOCALAPPDATA%\Bornomala` and registers per-user COM text services, allowing use on restricted government or school workstations.
-* **Modern Animated UI / UX:** Includes lazy-animated transition cards, progress bar shimmer, and clean step-by-step guidance.
+### 7.1 Windows Installer Package (`Bornomala-Setup-v1.2.0.exe`)
+Bornomala provides a native Windows setup wizard built with NSIS (`x64` + `x86` WOW64 TSF COM registration) alongside the official Microsoft Store MSIX package and a standalone portable ZIP:
+* **System-Wide Setup (`C:\Program Files\Bornomala`):** Deploys binaries, 10 Bangla fonts, and registers both 64-bit and 32-bit TSF COM services cleanly. *(For non-admin portable setups, extract the Portable ZIP and run `scripts\register_user.bat`.)*
+* **In-Place Safe Self-Updater:** Standalone GitHub EXE installs verify `SHA-256` & `Ed25519` signatures and display release notes before applying silent upgrades.
 * **Professional Terms & Conditions:** Built-in EULA and offline privacy pledge guarantee that your keystrokes are never logged or transmitted.
 
 ### 7.2 Preloaded Fonts & Conflict Resolution
